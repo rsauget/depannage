@@ -52,6 +52,6 @@
 
 <details>
   <summary>Détails techniques (pour la personne qui aide)</summary>
-  <p>Script <code>{{SCRIPT}}</code>, version {{VERSION}}. La commande le télécharge dans le dossier temporaire puis le lance avec <code>-ExecutionPolicy Bypass</code> (pour ce lancement seulement). Le diagnostic active le journal PrintService, active l’audit des connexions bloquées le temps de la page de test (puis le restaure), et écrit son rapport sur le Bureau.</p>
+  <p>Script <code>{{SCRIPT}}</code>, version {{VERSION}}. La commande le télécharge dans le dossier temporaire puis, seulement si le téléchargement a réussi (<code>if ($?)</code>, l’équivalent du <code>&amp;&amp;</code> de bash sous Windows PowerShell 5.1), le lance avec <code>-ExecutionPolicy Bypass</code> (pour ce lancement seulement). Le diagnostic active le journal PrintService, active l’audit des connexions bloquées le temps de la page de test (puis le restaure), et écrit son rapport sur le Bureau.</p>
   <p>Autres modes (nettoyage, réinstallation, export/import d’une configuration de référence, réparation de Windows) : <a href="{{LIEN_MODE_EMPLOI}}">mode d’emploi complet</a> · <a href="{{LIEN_VERSION}}">fichiers de cette version</a> · <a href="{{LIEN_SOURCE}}">code source</a>.</p>
 </details>

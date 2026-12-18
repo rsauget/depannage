@@ -130,7 +130,9 @@ foreach ($dossier in Get-ChildItem $Site -Directory | Sort-Object Name) {
     # script se termine par exit, qui fermerait la fenetre). -ExecutionPolicy Bypass ne vaut que pour ce
     # lancement. Pas de controle d'empreinte : la reference viendrait du meme site que le fichier.
     $fichierLocal = '$env:TEMP\depannage.ps1'
-    $commande = "irm $urlScript -OutFile $fichierLocal`npowershell -ExecutionPolicy Bypass -File $fichierLocal"
+    # if ($?) : equivalent du && de bash (absent de Windows PowerShell 5.1) ; si le telechargement echoue,
+    # un ancien fichier reste dans le dossier temporaire et ne doit pas etre lance.
+    $commande = "irm $urlScript -OutFile $fichierLocal`nif (`$?) { powershell -ExecutionPolicy Bypass -File $fichierLocal }"
     $blocCommande = "<div class=""bloc""><button class=""copier"">📋 Copier la commande</button><pre>$(ConvertTo-HtmlSur $commande)</pre></div>"
 
     # Page propre au projet (<projet>/page.html, avec emplacements {{...}}), sinon page generique.

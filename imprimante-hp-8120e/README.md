@@ -10,8 +10,10 @@ Tout est sur **[la page du site](https://rsauget.github.io/depannage/imprimante-
 
 ```powershell
 irm https://rsauget.github.io/depannage/imprimante-hp-8120e/Depannage-HP-8120e.ps1 -OutFile $env:TEMP\depannage.ps1
-powershell -ExecutionPolicy Bypass -File $env:TEMP\depannage.ps1
+if ($?) { powershell -ExecutionPolicy Bypass -File $env:TEMP\depannage.ps1 }
 ```
+
+`if ($?)` équivaut au `&&` de bash (absent de Windows PowerShell 5.1) : si le téléchargement échoue, un ancien `depannage.ps1` resté dans le dossier temporaire n'est pas lancé.
 
 Pas de contrôle d'empreinte dans la commande : la référence viendrait du même site que le script, elle ne protégerait de rien. Les versions précédentes (avec leur `SHA256SUMS.txt`) sont dans les [Releases](https://github.com/rsauget/depannage/releases).
 
