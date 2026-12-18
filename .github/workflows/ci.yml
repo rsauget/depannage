@@ -232,3 +232,6 @@ jobs:
           $sortie.Substring(0, [Math]::Min(1500, $sortie.Length))
           if (-not (Test-Path "$env:TEMP\depannage.ps1")) { throw 'Script non telecharge' }
           if ($sortie -notmatch 'Depannage-HP-8120e v[0-9.]+ - mode Diagnostic') { throw 'Le diagnostic n a pas demarre' }
+          # Le diagnostic s'arrete ensuite sur la question de l'adresse IP (mode non interactif, aucune
+          # imprimante) : son code de sortie ne concerne pas ce test.
+          exit 0

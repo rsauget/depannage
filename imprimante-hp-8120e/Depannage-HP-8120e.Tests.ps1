@@ -493,3 +493,45 @@ Describe 'Get-FichiersRelatifs' {
         Get-FichiersRelatifs $r | ForEach-Object { Test-Path (Join-Path $r $_) | Should -BeTrue }
     }
 }
+
+Describe 'Protection contre un telechargement tronque' {
+    BeforeAll {
+        $chemin = Join-Path $PSScriptRoot 'Depannage-HP-8120e.ps1'
+        $texte = Get-Content $chemin -Raw
+        # Instructions de premier niveau qui EXECUTENT quelque chose (hors definitions et constantes).
+        function Get-ActionsPremierNiveau([string]$Source) {
+            $err = $null
+            $ast = [System.Management.Automation.Language.Parser]::ParseInput($Source, [ref]$null, [ref]$err)
+            if ($err) { return , @('ERREUR_SYNTAXE') }
+            $actions = @()
+            foreach ($st in $ast.EndBlock.Statements) {
+                if ($st -is [System.Management.Automation.Language.FunctionDefinitionAst]) { continue }
+                $commandes = @($st.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true) |
+                               ForEach-Object { $_.GetCommandName() } | Where-Object { $_ -notin 'Set-StrictMode', 'New-Object' })
+                if ($st -is [System.Management.Automation.Language.AssignmentStatementAst] -and -not $commandes) { continue }
+                if (-not $commandes -and $st.Extent.Text -match '^\s*Set-StrictMode') { continue }
+                $actions += if ($commandes) { $commandes } else { $st.Extent.Text.Split("`n")[0] }
+            }
+            , $actions
+        }
+    }
+    It 'script complet : une seule action, l appel du programme, en derniere instruction' {
+        $actions = Get-ActionsPremierNiveau $texte
+        $actions | Should -Be @('Invoke-Programme')
+        $err = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseInput($texte, [ref]$null, [ref]$err)
+        $ast.EndBlock.Statements[-1].Extent.Text | Should -Match '^Invoke-Programme '
+    }
+    It 'fichier coupe a n importe quelle ligne : rien ne s execute' {
+        $lignes = $texte.TrimEnd() -split "`n"   # sans le saut de ligne final : la derniere coupure testee est une vraie troncature
+        $n = $lignes.Count
+        # Toutes les 5 lignes, plus chacune des 40 dernieres (la ou une coupure serait la plus traitre).
+        $coupures = @(@(1..($n - 1) | Where-Object { $_ % 5 -eq 0 }) + @(($n - 40)..($n - 1))) | Sort-Object -Unique
+        $dangereuses = foreach ($c in $coupures) {
+            $actions = Get-ActionsPremierNiveau (($lignes[0..($c - 1)]) -join "`n")
+            if ($actions -and $actions[0] -ne 'ERREUR_SYNTAXE') { "ligne $c : $($actions -join ', ')" }
+        }
+        @($dangereuses) | Should -BeNullOrEmpty
+        $coupures.Count | Should -BeGreaterThan 300
+    }
+}

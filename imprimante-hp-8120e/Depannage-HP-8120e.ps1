@@ -118,7 +118,7 @@ param(
 Set-StrictMode -Version 2
 $ErrorActionPreference = 'Stop'
 
-$VersionScript = '1.0.0'
+$VersionScript = '1.0.1'
 $PageSupportHP = 'https://support.hp.com/fr-fr/drivers/hp-officejet-pro-8120e-all-in-one-printer-series/2101387998'
 # Pilote complet HP (Full/Basic Driver, livre via HP Easy Start), version 59.2.1865
 $UrlInstalleur = 'https://ftp.hp.com/pub/softlib/software13/printers/OJP8120/HPEasyStart-17.6.13-OJP8120_59_2_1865_1_Webpack.exe'
@@ -1266,670 +1266,679 @@ function Show-Synthese([string]$Succes) {
 # =============================================================================
 #  Programme principal
 # =============================================================================
-$admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
-          [Security.Principal.WindowsBuiltInRole]::Administrator)
-if (-not $admin) {
-    Write-Host "ARRET : lance PowerShell en tant qu'administrateur (clic droit > Executer en tant qu'administrateur)." -ForegroundColor Red
-    exit 1
-}
-
-# Rapport : Bureau, sinon dossier temporaire (Bureau redirige / OneDrive indisponible).
-$nomRapport = "depannage-imprimante-{0:yyyyMMdd-HHmmss}.txt" -f (Get-Date)
-$rapport = $null
-# Attention : les variables PowerShell sont insensibles a la casse ; "$dossier" ecraserait le parametre -Dossier.
-foreach ($emplacementRapport in [Environment]::GetFolderPath('Desktop'), $env:TEMP) {
-    try { Start-Transcript -Path (Join-Path $emplacementRapport $nomRapport) | Out-Null; $rapport = Join-Path $emplacementRapport $nomRapport; break }
-    catch { Write-Host "  Rapport impossible dans $emplacementRapport : $($_.Exception.Message)" -ForegroundColor Yellow }
-}
-
-$codeSortie = 0
-Write-Host "Depannage-HP-8120e v$VersionScript - mode $($PSCmdlet.ParameterSetName) - $(Get-Date -Format 'yyyy-MM-dd HH:mm') - $env:COMPUTERNAME" -ForegroundColor Cyan
-try {
-
-# --- 0. DETECTION ------------------------------------------------------------
-if ($PSCmdlet.ParameterSetName -eq 'Detection') {
-    Titre 'Imprimantes sur le reseau local'
-    $liste = @(Find-Imprimantes)
-    if ($liste) { $liste | Format-Table IP, Modele, NomHote, Sources, Firmware -AutoSize | Out-Host } else { Warn 'Aucune imprimante trouvee (port 9100, WSD, mDNS).' }
-}
-
-# --- 1. DIAGNOSTIC (tout est non fatal : on collecte le maximum) ---------------
-if ($PSCmdlet.ParameterSetName -eq 'Diagnostic') {
-
-    Titre 'Systeme'
-    $os = Invoke-Etape 'Lecture de la version de Windows' { Get-CimInstance Win32_OperatingSystem }
-    if ($os) { Info "$($os.Caption) - version $($os.Version) - build $($os.BuildNumber) - PowerShell $($PSVersionTable.PSVersion)" }
-    $reboot = Invoke-Etape 'Detection d un redemarrage en attente' {
-        (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') -or
-        (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired')
-    } -Defaut $false
-    if ($reboot) { Warn 'Redemarrage en attente (mises a jour) : redemarre avant toute autre chose.' } else { Ok 'Pas de redemarrage en attente.' }
-
-    Titre 'Service Spouleur'
-    $svc = Invoke-Etape 'Lecture du service Spouleur' { Get-CimInstance Win32_Service -Filter "Name='Spooler'" }
-    if ($svc) { Info "Etat : $($svc.State) - Demarrage : $($svc.StartMode) - Compte : $($svc.StartName)" }
-    $spouleurOk = Test-Spouleur
-    if (-not $spouleurOk) { Warn "Le spouleur ne tourne pas : files, pilotes et page de test ne peuvent pas etre lus. Demarre-le (services.msc) ou redemarre le PC." }
-    $spool = "$env:SystemRoot\System32\spool\PRINTERS"
-    $nbSpl = @(Invoke-Etape "Lecture de $spool" { Get-ChildItem $spool } -Defaut @()).Count
-    if ($nbSpl) { Warn "$nbSpl fichier(s) orphelin(s) dans $spool." } else { Ok 'Dossier spool vide.' }
-    Info 'Droits sur le dossier spool :'
-    Invoke-Natif 'Lecture des droits du dossier spool' 'icacls.exe' @($spool) | ForEach-Object { Info "    $_" }
-
-    Titre 'Composants tiers du spouleur'
-    $moniteursStd = 'localspl.dll', 'tcpmon.dll', 'usbmon.dll', 'WSDMon.dll', 'APMon.dll', 'AppMon.dll', 'FXSMON.DLL', 'mfpmon.dll'
-    $moniteurs = @(Invoke-Etape 'Lecture des moniteurs de port' { Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Control\Print\Monitors' } -Defaut @())
-    foreach ($m in $moniteurs) {
-        $prop = Get-ItemProperty $m.PSPath -ErrorAction SilentlyContinue
-        $dll  = if ($prop -and ($prop.PSObject.Properties.Name -contains 'Driver')) { $prop.Driver } else { $null }
-        if ($dll -and ($moniteursStd -notcontains $dll)) { Warn "Moniteur de port tiers : $($m.PSChildName) ($dll)" }
-        else { Info "Moniteur : $($m.PSChildName) ($dll)" }
-    }
-    $ppKey = 'HKLM:\SYSTEM\CurrentControlSet\Control\Print\Environments\Windows x64\Print Processors'
-    foreach ($pp in @(Invoke-Etape "Lecture des processeurs d'impression" { Get-ChildItem $ppKey } -Defaut @())) {
-        if ($pp.PSChildName -ne 'winprint') { Warn "Processeur d'impression tiers : $($pp.PSChildName)" } else { Info 'Processeur : winprint (standard)' }
+# Tout le programme est dans cette fonction, appelee a la toute derniere ligne du fichier :
+# un fichier tronque au telechargement soit ne s'analyse pas (bloc ouvert), soit n'atteint pas
+# l'appel. Dans les deux cas, rien ne s'execute.
+function Invoke-Programme {
+    # ValidateSet : meme un appel tronque (« Invoke-Programme » seul) ne peut lancer aucun mode inattendu.
+    param([Parameter(Mandatory)][ValidateSet('Diagnostic', 'Detection', 'Nettoyage', 'Installation', 'Reparation', 'Export', 'Import')][string]$Mode)
+    $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
+              [Security.Principal.WindowsBuiltInRole]::Administrator)
+    if (-not $admin) {
+        Write-Host "ARRET : lance PowerShell en tant qu'administrateur (clic droit > Executer en tant qu'administrateur)." -ForegroundColor Red
+        exit 1
     }
 
-    $files = @()
-    if ($spouleurOk) {
-        Titre "Files d'impression ('$Filtre')"
-        $files = @(Get-FilesCibles)
-        if (-not $files) {
-            $toutes = @(Invoke-Etape 'Lecture de toutes les files' { Get-Printer } -Defaut @())
-            Warn "Aucune file ne correspond. Files presentes : $(@($toutes.Name) -join ', ')"
+    # Rapport : Bureau, sinon dossier temporaire (Bureau redirige / OneDrive indisponible).
+    $nomRapport = "depannage-imprimante-{0:yyyyMMdd-HHmmss}.txt" -f (Get-Date)
+    $rapport = $null
+    # Attention : les variables PowerShell sont insensibles a la casse ; "$dossier" ecraserait le parametre -Dossier.
+    foreach ($emplacementRapport in [Environment]::GetFolderPath('Desktop'), $env:TEMP) {
+        try { Start-Transcript -Path (Join-Path $emplacementRapport $nomRapport) | Out-Null; $rapport = Join-Path $emplacementRapport $nomRapport; break }
+        catch { Write-Host "  Rapport impossible dans $emplacementRapport : $($_.Exception.Message)" -ForegroundColor Yellow }
+    }
+
+    $codeSortie = 0
+    Write-Host "Depannage-HP-8120e v$VersionScript - mode $($Mode) - $(Get-Date -Format 'yyyy-MM-dd HH:mm') - $env:COMPUTERNAME" -ForegroundColor Cyan
+    try {
+
+    # --- 0. DETECTION ------------------------------------------------------------
+    if ($Mode -eq 'Detection') {
+        Titre 'Imprimantes sur le reseau local'
+        $liste = @(Find-Imprimantes)
+        if ($liste) { $liste | Format-Table IP, Modele, NomHote, Sources, Firmware -AutoSize | Out-Host } else { Warn 'Aucune imprimante trouvee (port 9100, WSD, mDNS).' }
+    }
+
+    # --- 1. DIAGNOSTIC (tout est non fatal : on collecte le maximum) ---------------
+    if ($Mode -eq 'Diagnostic') {
+
+        Titre 'Systeme'
+        $os = Invoke-Etape 'Lecture de la version de Windows' { Get-CimInstance Win32_OperatingSystem }
+        if ($os) { Info "$($os.Caption) - version $($os.Version) - build $($os.BuildNumber) - PowerShell $($PSVersionTable.PSVersion)" }
+        $reboot = Invoke-Etape 'Detection d un redemarrage en attente' {
+            (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') -or
+            (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired')
+        } -Defaut $false
+        if ($reboot) { Warn 'Redemarrage en attente (mises a jour) : redemarre avant toute autre chose.' } else { Ok 'Pas de redemarrage en attente.' }
+
+        Titre 'Service Spouleur'
+        $svc = Invoke-Etape 'Lecture du service Spouleur' { Get-CimInstance Win32_Service -Filter "Name='Spooler'" }
+        if ($svc) { Info "Etat : $($svc.State) - Demarrage : $($svc.StartMode) - Compte : $($svc.StartName)" }
+        $spouleurOk = Test-Spouleur
+        if (-not $spouleurOk) { Warn "Le spouleur ne tourne pas : files, pilotes et page de test ne peuvent pas etre lus. Demarre-le (services.msc) ou redemarre le PC." }
+        $spool = "$env:SystemRoot\System32\spool\PRINTERS"
+        $nbSpl = @(Invoke-Etape "Lecture de $spool" { Get-ChildItem $spool } -Defaut @()).Count
+        if ($nbSpl) { Warn "$nbSpl fichier(s) orphelin(s) dans $spool." } else { Ok 'Dossier spool vide.' }
+        Info 'Droits sur le dossier spool :'
+        Invoke-Natif 'Lecture des droits du dossier spool' 'icacls.exe' @($spool) | ForEach-Object { Info "    $_" }
+
+        Titre 'Composants tiers du spouleur'
+        $moniteursStd = 'localspl.dll', 'tcpmon.dll', 'usbmon.dll', 'WSDMon.dll', 'APMon.dll', 'AppMon.dll', 'FXSMON.DLL', 'mfpmon.dll'
+        $moniteurs = @(Invoke-Etape 'Lecture des moniteurs de port' { Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Control\Print\Monitors' } -Defaut @())
+        foreach ($m in $moniteurs) {
+            $prop = Get-ItemProperty $m.PSPath -ErrorAction SilentlyContinue
+            $dll  = if ($prop -and ($prop.PSObject.Properties.Name -contains 'Driver')) { $prop.Driver } else { $null }
+            if ($dll -and ($moniteursStd -notcontains $dll)) { Warn "Moniteur de port tiers : $($m.PSChildName) ($dll)" }
+            else { Info "Moniteur : $($m.PSChildName) ($dll)" }
         }
-        foreach ($f in $files) {
-            Info "File : $($f.Name) - pilote $($f.DriverName) - port $($f.PortName)"
-            Info "  Statut $($f.PrinterStatus) - processeur $($f.PrintProcessor) - donnees $($f.Datatype) - partagee $($f.Shared)"
-            $jobs = @(Invoke-Etape "Lecture des jobs de '$($f.Name)'" { Get-PrintJob -PrinterName $f.Name } -Defaut @())
-            Info "  Jobs en file : $($jobs.Count)"
-            $p = Invoke-Etape "Lecture du port '$($f.PortName)'" { Get-PrinterPort -Name $f.PortName }
-            if ($p) {
-                Info "  Port : $($p.Description)"
-                if (($p.PSObject.Properties.Name -contains 'PrinterHostAddress') -and $p.PrinterHostAddress) {
-                    Info "    Hote $($p.PrinterHostAddress) - port $($p.PortNumber) - $(if ($p.Protocol -eq 1) {'RAW'} else {'LPR'}) - SNMP $($p.SNMPEnabled)"
+        $ppKey = 'HKLM:\SYSTEM\CurrentControlSet\Control\Print\Environments\Windows x64\Print Processors'
+        foreach ($pp in @(Invoke-Etape "Lecture des processeurs d'impression" { Get-ChildItem $ppKey } -Defaut @())) {
+            if ($pp.PSChildName -ne 'winprint') { Warn "Processeur d'impression tiers : $($pp.PSChildName)" } else { Info 'Processeur : winprint (standard)' }
+        }
+
+        $files = @()
+        if ($spouleurOk) {
+            Titre "Files d'impression ('$Filtre')"
+            $files = @(Get-FilesCibles)
+            if (-not $files) {
+                $toutes = @(Invoke-Etape 'Lecture de toutes les files' { Get-Printer } -Defaut @())
+                Warn "Aucune file ne correspond. Files presentes : $(@($toutes.Name) -join ', ')"
+            }
+            foreach ($f in $files) {
+                Info "File : $($f.Name) - pilote $($f.DriverName) - port $($f.PortName)"
+                Info "  Statut $($f.PrinterStatus) - processeur $($f.PrintProcessor) - donnees $($f.Datatype) - partagee $($f.Shared)"
+                $jobs = @(Invoke-Etape "Lecture des jobs de '$($f.Name)'" { Get-PrintJob -PrinterName $f.Name } -Defaut @())
+                Info "  Jobs en file : $($jobs.Count)"
+                $p = Invoke-Etape "Lecture du port '$($f.PortName)'" { Get-PrinterPort -Name $f.PortName }
+                if ($p) {
+                    Info "  Port : $($p.Description)"
+                    if (($p.PSObject.Properties.Name -contains 'PrinterHostAddress') -and $p.PrinterHostAddress) {
+                        Info "    Hote $($p.PrinterHostAddress) - port $($p.PortNumber) - $(if ($p.Protocol -eq 1) {'RAW'} else {'LPR'}) - SNMP $($p.SNMPEnabled)"
+                    }
+                    if ($p.Description -match 'WSD') { Warn 'Port WSD : decouverte dynamique, source classique de jobs perdus.' }
                 }
-                if ($p.Description -match 'WSD') { Warn 'Port WSD : decouverte dynamique, source classique de jobs perdus.' }
+            }
+
+            Titre 'Pilotes'
+            $pilotes = @(Get-PilotesCibles)
+            foreach ($d in $pilotes) {
+                Info "$($d.Name) - version $(Format-Version $d.DriverVersion) - v$($d.MajorVersion) - $($d.Manufacturer)"
+                Info "  INF : $($d.InfPath)"
+                if ($d.InfPath -and -not (Test-Path $d.InfPath)) { Warn 'INF du pilote absent : magasin de pilotes incoherent.' }
+            }
+            foreach ($d in $pilotes | Where-Object MajorVersion -eq 4) {
+                Info "  Pilote v4 : rendu XPS via le service PrintFilterPipeline, chemin propre aux pilotes v4."
+            }
+            Titre 'Comparaison avec les autres files (qui impriment)'
+            $tousPilotes = @(Invoke-Etape 'Lecture de tous les pilotes' { Get-PrinterDriver } -Defaut @())
+            $autresFiles = @(Invoke-Etape 'Lecture de toutes les files' { Get-Printer | Where-Object { $_.Name -notmatch $Filtre -and $_.DriverName -notmatch $Filtre } } -Defaut @())
+            foreach ($af in $autresFiles) {
+                $ad = $tousPilotes | Where-Object Name -eq $af.DriverName | Select-Object -First 1
+                $v  = if ($ad) { "v$($ad.MajorVersion)" } else { 'v?' }
+                Info "$($af.Name) - $($af.DriverName) ($v) - processeur $($af.PrintProcessor) - port $($af.PortName)"
+            }
+            $typesCibles = @($pilotes | ForEach-Object MajorVersion | Sort-Object -Unique)
+            $typesAutres = @($autresFiles | ForEach-Object { $n = $_.DriverName; $tousPilotes | Where-Object Name -eq $n | ForEach-Object MajorVersion } | Sort-Object -Unique)
+            foreach ($t in $typesCibles) {
+                if ($typesAutres -notcontains $t) {
+                    Warn "La HP utilise un pilote v$t, aucune file qui fonctionne n'en utilise : un composant Windows propre aux pilotes v$t peut etre en cause (-> -ReparerWindows si la reinstallation echoue)."
+                }
+            }
+
+            $pkgs = @(Get-PackagesMagasin $pilotes)
+            $pkgs | ForEach-Object { Info "Package : $($_.Driver) - $($_.ProviderName) - $($_.Version)" }
+            if ($pkgs.Count -gt 1) { Warn 'Plusieurs packages pour le meme pilote : versions concurrentes.' }
+        }
+
+        Titre 'Logiciels HP'
+        $logiciels = @(Get-LogicielsHP)
+        $logiciels | ForEach-Object { Info "$($_.DisplayName) $($_.DisplayVersion)" }
+        $smart = @(Invoke-Etape 'Lecture des applications du Store (HP Smart)' { Get-AppxPackage -AllUsers -Name '*HPPrinterControl*' } -Defaut @())
+        $smart | ForEach-Object { Info "HP Smart : $($_.Version)" }
+        if (-not $logiciels) { Info 'Aucun logiciel complet HP (installation via HP Smart ou Windows Update).' }
+
+        Titre "Reseau et identite de l'imprimante"
+        $decouvertes = @(Find-Imprimantes)
+        $decouvertes | ForEach-Object { Info "  Sur le reseau : $($_.IP)  $($_.Modele)  nom $($_.NomHote)  ($($_.Sources))" }
+        $ipImp = Resolve-IPImprimante
+        if ($ipImp -and -not (Test-AdresseIPv4 $ipImp)) {
+            Info "Le port actuel pointe vers le nom '$ipImp'."
+            $ips = @(Resolve-NomHote $ipImp)
+            if ($ips) { Ok "$ipImp -> $($ips -join ', ')"; $ipImp = $ips[0] }
+            else { Warn "Le nom '$ipImp' du port ne se resout plus : la file ne peut pas joindre l'imprimante."; $ipImp = $null }
+        }
+        if ($ipImp) {
+            [void](Test-IdentiteIP $ipImp)
+            $suggere = Get-NomHoteSuggere $ipImp
+            if ($suggere) { Info "Nom d'hote publie par la box : $suggere (utilisable avec -NomHote)." }
+            else { Info "La box ne publie pas de nom pour $ipImp : reservation DHCP recommandee." }
+            foreach ($port in 9100, 631, 80) {
+                $t = Invoke-Etape "Test TCP $port vers $ipImp" { Test-NetConnection -ComputerName $ipImp -Port $port -WarningAction SilentlyContinue }
+                if ($t -and $t.TcpTestSucceeded) { Ok "TCP $port joignable" } else { Warn "TCP $port injoignable" }
             }
         }
-
-        Titre 'Pilotes'
-        $pilotes = @(Get-PilotesCibles)
-        foreach ($d in $pilotes) {
-            Info "$($d.Name) - version $(Format-Version $d.DriverVersion) - v$($d.MajorVersion) - $($d.Manufacturer)"
-            Info "  INF : $($d.InfPath)"
-            if ($d.InfPath -and -not (Test-Path $d.InfPath)) { Warn 'INF du pilote absent : magasin de pilotes incoherent.' }
-        }
-        foreach ($d in $pilotes | Where-Object MajorVersion -eq 4) {
-            Info "  Pilote v4 : rendu XPS via le service PrintFilterPipeline, chemin propre aux pilotes v4."
-        }
-        Titre 'Comparaison avec les autres files (qui impriment)'
-        $tousPilotes = @(Invoke-Etape 'Lecture de tous les pilotes' { Get-PrinterDriver } -Defaut @())
-        $autresFiles = @(Invoke-Etape 'Lecture de toutes les files' { Get-Printer | Where-Object { $_.Name -notmatch $Filtre -and $_.DriverName -notmatch $Filtre } } -Defaut @())
-        foreach ($af in $autresFiles) {
-            $ad = $tousPilotes | Where-Object Name -eq $af.DriverName | Select-Object -First 1
-            $v  = if ($ad) { "v$($ad.MajorVersion)" } else { 'v?' }
-            Info "$($af.Name) - $($af.DriverName) ($v) - processeur $($af.PrintProcessor) - port $($af.PortName)"
-        }
-        $typesCibles = @($pilotes | ForEach-Object MajorVersion | Sort-Object -Unique)
-        $typesAutres = @($autresFiles | ForEach-Object { $n = $_.DriverName; $tousPilotes | Where-Object Name -eq $n | ForEach-Object MajorVersion } | Sort-Object -Unique)
-        foreach ($t in $typesCibles) {
-            if ($typesAutres -notcontains $t) {
-                Warn "La HP utilise un pilote v$t, aucune file qui fonctionne n'en utilise : un composant Windows propre aux pilotes v$t peut etre en cause (-> -ReparerWindows si la reinstallation echoue)."
-            }
-        }
-
-        $pkgs = @(Get-PackagesMagasin $pilotes)
-        $pkgs | ForEach-Object { Info "Package : $($_.Driver) - $($_.ProviderName) - $($_.Version)" }
-        if ($pkgs.Count -gt 1) { Warn 'Plusieurs packages pour le meme pilote : versions concurrentes.' }
-    }
-
-    Titre 'Logiciels HP'
-    $logiciels = @(Get-LogicielsHP)
-    $logiciels | ForEach-Object { Info "$($_.DisplayName) $($_.DisplayVersion)" }
-    $smart = @(Invoke-Etape 'Lecture des applications du Store (HP Smart)' { Get-AppxPackage -AllUsers -Name '*HPPrinterControl*' } -Defaut @())
-    $smart | ForEach-Object { Info "HP Smart : $($_.Version)" }
-    if (-not $logiciels) { Info 'Aucun logiciel complet HP (installation via HP Smart ou Windows Update).' }
-
-    Titre "Reseau et identite de l'imprimante"
-    $decouvertes = @(Find-Imprimantes)
-    $decouvertes | ForEach-Object { Info "  Sur le reseau : $($_.IP)  $($_.Modele)  nom $($_.NomHote)  ($($_.Sources))" }
-    $ipImp = Resolve-IPImprimante
-    if ($ipImp -and -not (Test-AdresseIPv4 $ipImp)) {
-        Info "Le port actuel pointe vers le nom '$ipImp'."
-        $ips = @(Resolve-NomHote $ipImp)
-        if ($ips) { Ok "$ipImp -> $($ips -join ', ')"; $ipImp = $ips[0] }
-        else { Warn "Le nom '$ipImp' du port ne se resout plus : la file ne peut pas joindre l'imprimante."; $ipImp = $null }
-    }
-    if ($ipImp) {
-        [void](Test-IdentiteIP $ipImp)
-        $suggere = Get-NomHoteSuggere $ipImp
-        if ($suggere) { Info "Nom d'hote publie par la box : $suggere (utilisable avec -NomHote)." }
-        else { Info "La box ne publie pas de nom pour $ipImp : reservation DHCP recommandee." }
-        foreach ($port in 9100, 631, 80) {
-            $t = Invoke-Etape "Test TCP $port vers $ipImp" { Test-NetConnection -ComputerName $ipImp -Port $port -WarningAction SilentlyContinue }
-            if ($t -and $t.TcpTestSucceeded) { Ok "TCP $port joignable" } else { Warn "TCP $port injoignable" }
-        }
-    }
-    $vpn = @(Invoke-Etape 'Lecture des cartes reseau' {
-        @(Get-NetAdapter | Where-Object { $_.Status -eq 'Up' -and $_.InterfaceDescription -match 'VPN|TAP|WireGuard|Tunnel|Fortinet|Cisco|Pulse' })
-    } -Defaut @())
-    if ($vpn) { Warn "VPN actif : $($vpn.Name -join ', ')" }
-
-    Show-Securite (Get-InstantaneSecurite)
-    Show-EvenementsSecurite @(Get-EvenementsSecurite (Get-Date).AddDays(-7)) 'sur les 7 derniers jours'
-
-    Titre 'Journaux (7 jours)'
-    Enable-JournalPrint
-    $depuis = (Get-Date).AddDays(-7)
-    $errPrint = @(Get-WinEvent -FilterHashtable @{ LogName = $LogPrint; StartTime = $depuis; Level = 1, 2, 3 } -ErrorAction SilentlyContinue)
-    Info "Erreurs/avertissements PrintService : $($errPrint.Count)"
-    $errPrint | Select-Object -First 10 | ForEach-Object { Info ("  {0:dd/MM HH:mm} [{1}] {2}" -f $_.TimeCreated, $_.Id, ($_.Message -replace '\s+', ' ')) }
-    $crash = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $depuis; Id = 1000 } -ErrorAction SilentlyContinue |
-               Where-Object { $_.Message -match 'spoolsv|PrintIsolationHost|splwow64' })
-    if ($crash) {
-        Warn "Plantages spouleur / isolation pilote : $($crash.Count)"
-        $crash | Select-Object -First 5 | ForEach-Object { Info ("  {0:dd/MM HH:mm} {1}" -f $_.TimeCreated, (($_.Message -split "`n")[0..2] -join ' ')) }
-    } else { Ok 'Aucun plantage spoolsv / PrintIsolationHost.' }
-
-    if (-not $SansTest -and $files) { Test-Impression $files[0].Name }
-
-    Show-Synthese 'Aucune anomalie.'
-    Info 'Etape suivante probable : .\Depannage-HP-8120e.ps1 -Nettoyer, puis redemarrage.'
-}
-
-# --- 2. NETTOYAGE --------------------------------------------------------------
-#  Inventaire : FATAL (on ne supprime rien a l'aveugle).
-#  Suppressions : non fatales une par une, sauf le redemarrage du spouleur.
-if ($PSCmdlet.ParameterSetName -eq 'Nettoyage') {
-    if (-not (Test-Spouleur)) {
-        Info 'Spouleur arrete : tentative de demarrage pour inventorier les files.'
-        if (-not (Start-SpouleurGaranti)) { throw 'Spouleur impossible a demarrer : inventaire impossible, rien n a ete supprime. Redemarre le PC.' }
-    }
-    $files     = @(Get-FilesCibles -Fatal)
-    $pilotes   = @(Get-PilotesCibles -Fatal)
-    $noms      = @($pilotes | ForEach-Object Name)
-    $ports     = @($files | ForEach-Object PortName | Sort-Object -Unique)
-    $pkgs      = @(Get-PackagesMagasin $pilotes -Fatal)
-    $logiciels = @(Get-LogicielsHP)
-    $toutes    = @(Invoke-Etape 'Lecture de toutes les files' { Get-Printer } -Fatal)
-
-    Titre 'Ce qui va etre supprime'
-    Info "Logiciels : $(@($logiciels | ForEach-Object DisplayName) -join ', ')"
-    Info "Files     : $(@($files | ForEach-Object Name) -join ', ')"
-    Info "Ports     : $($ports -join ', ')"
-    Info "Pilotes   : $($noms -join ', ')"
-    Info "Packages  : $(@($pkgs | ForEach-Object Driver) -join ', ')"
-    if (-not ($logiciels -or $files -or $noms -or $pkgs)) { Ok "Rien a nettoyer pour '$Filtre'."; return }
-    $autres = @($toutes | Where-Object { $noms -contains $_.DriverName -and @($files | ForEach-Object Name) -notcontains $_.Name })
-    if ($autres) { Warn "D'autres files utilisent ces pilotes et seront cassees : $($autres.Name -join ', ')" }
-    if (-not (Confirmer 'Confirmer le nettoyage complet ?')) { Info 'Annule, rien n a ete modifie.'; return }
-
-    Titre 'Point de restauration'
-    $pr = Invoke-Etape 'Creation du point de restauration' {
-        Checkpoint-Computer -Description 'Avant nettoyage imprimante HP' -RestorePointType MODIFY_SETTINGS; $true
-    } -Conseil 'protection systeme desactivee, ou deja un point de moins de 24 h' -Defaut $false
-    if ($pr) { Ok 'Point de restauration cree.' }
-    elseif (-not (Confirmer 'Continuer sans point de restauration ?')) { Info 'Annule, rien n a ete modifie.'; return }
-
-    Titre 'Desinstallation du logiciel HP'
-    foreach ($l in $logiciels) {
-        if (-not $l.Commande) { Warn "$($l.DisplayName) : pas de commande de desinstallation dans le registre -> desinstalle-le via Applications."; continue }
-        Info "Lancement : $($l.Commande) (refuse le redemarrage)"
-        $proc = Invoke-Etape "Desinstallation de $($l.DisplayName)" {
-            Start-Process -FilePath 'cmd.exe' -ArgumentList "/c `"$($l.Commande)`"" -PassThru
-        } -Conseil 'desinstalle-le via Parametres > Applications'
-        if ($proc) {
-            $proc.WaitForExit()
-            # 0 = OK, 1605 = deja absent, 1641/3010 = OK avec redemarrage requis
-            if ($proc.ExitCode -in 0, 1605, 1641, 3010) { Ok "$($l.DisplayName) desinstalle (code $($proc.ExitCode))." }
-            else { Warn "$($l.DisplayName) : desinstalleur termine avec le code $($proc.ExitCode) -> verifie dans Parametres > Applications." }
-        }
-    }
-
-    Titre 'Files'
-    foreach ($f in $files) {
-        [void](Invoke-Etape "Annulation des jobs de '$($f.Name)'" { Get-PrintJob -PrinterName $f.Name | Remove-PrintJob })
-        $okF = Invoke-Etape "Suppression de la file '$($f.Name)'" { Remove-Printer -Name $f.Name; $true } -Defaut $false `
-            -Conseil 'supprime-la a la main dans Parametres > Imprimantes'
-        if ($okF) { Ok "File supprimee : $($f.Name)" }
-    }
-
-    Titre 'Spouleur'
-    try {
-        Invoke-Etape 'Arret du spouleur' { Stop-Service -Name Spooler -Force } -Fatal -Conseil 'redemarre le PC et relance -Nettoyer'
-        $script:SpouleurArretParScript = $true
-        $restants = @(Invoke-Etape 'Purge du dossier spool' {
-            Get-ChildItem "$env:SystemRoot\System32\spool\PRINTERS" | Remove-Item -Force -ErrorAction SilentlyContinue
-            @(Get-ChildItem "$env:SystemRoot\System32\spool\PRINTERS")
+        $vpn = @(Invoke-Etape 'Lecture des cartes reseau' {
+            @(Get-NetAdapter | Where-Object { $_.Status -eq 'Up' -and $_.InterfaceDescription -match 'VPN|TAP|WireGuard|Tunnel|Fortinet|Cisco|Pulse' })
         } -Defaut @())
-        if ($restants) { Warn "$($restants.Count) fichier(s) verrouille(s) dans le dossier spool : ils partiront au redemarrage." } else { Ok 'Dossier spool purge.' }
-    } finally {
-        if ($script:SpouleurArretParScript) {
-            if (Start-SpouleurGaranti) { Ok 'Spouleur redemarre.' }
-            else { throw 'Spouleur non redemarre : la suite (pilotes) est annulee. Redemarre le PC puis relance -Nettoyer.' }
+        if ($vpn) { Warn "VPN actif : $($vpn.Name -join ', ')" }
+
+        Show-Securite (Get-InstantaneSecurite)
+        Show-EvenementsSecurite @(Get-EvenementsSecurite (Get-Date).AddDays(-7)) 'sur les 7 derniers jours'
+
+        Titre 'Journaux (7 jours)'
+        Enable-JournalPrint
+        $depuis = (Get-Date).AddDays(-7)
+        $errPrint = @(Get-WinEvent -FilterHashtable @{ LogName = $LogPrint; StartTime = $depuis; Level = 1, 2, 3 } -ErrorAction SilentlyContinue)
+        Info "Erreurs/avertissements PrintService : $($errPrint.Count)"
+        $errPrint | Select-Object -First 10 | ForEach-Object { Info ("  {0:dd/MM HH:mm} [{1}] {2}" -f $_.TimeCreated, $_.Id, ($_.Message -replace '\s+', ' ')) }
+        $crash = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $depuis; Id = 1000 } -ErrorAction SilentlyContinue |
+                   Where-Object { $_.Message -match 'spoolsv|PrintIsolationHost|splwow64' })
+        if ($crash) {
+            Warn "Plantages spouleur / isolation pilote : $($crash.Count)"
+            $crash | Select-Object -First 5 | ForEach-Object { Info ("  {0:dd/MM HH:mm} {1}" -f $_.TimeCreated, (($_.Message -split "`n")[0..2] -join ' ')) }
+        } else { Ok 'Aucun plantage spoolsv / PrintIsolationHost.' }
+
+        if (-not $SansTest -and $files) { Test-Impression $files[0].Name }
+
+        Show-Synthese 'Aucune anomalie.'
+        Info 'Etape suivante probable : .\Depannage-HP-8120e.ps1 -Nettoyer, puis redemarrage.'
+    }
+
+    # --- 2. NETTOYAGE --------------------------------------------------------------
+    #  Inventaire : FATAL (on ne supprime rien a l'aveugle).
+    #  Suppressions : non fatales une par une, sauf le redemarrage du spouleur.
+    if ($Mode -eq 'Nettoyage') {
+        if (-not (Test-Spouleur)) {
+            Info 'Spouleur arrete : tentative de demarrage pour inventorier les files.'
+            if (-not (Start-SpouleurGaranti)) { throw 'Spouleur impossible a demarrer : inventaire impossible, rien n a ete supprime. Redemarre le PC.' }
         }
-    }
+        $files     = @(Get-FilesCibles -Fatal)
+        $pilotes   = @(Get-PilotesCibles -Fatal)
+        $noms      = @($pilotes | ForEach-Object Name)
+        $ports     = @($files | ForEach-Object PortName | Sort-Object -Unique)
+        $pkgs      = @(Get-PackagesMagasin $pilotes -Fatal)
+        $logiciels = @(Get-LogicielsHP)
+        $toutes    = @(Invoke-Etape 'Lecture de toutes les files' { Get-Printer } -Fatal)
 
-    Titre 'Ports'
-    foreach ($p in $ports) {
-        $utilise = @(Invoke-Etape "Verification de l'usage du port $p" { Get-Printer | Where-Object PortName -eq $p } -Defaut @('?'))
-        if ($utilise) { Info "Port $p conserve (encore utilise ou verification impossible)."; continue }
-        $okP = Invoke-Etape "Suppression du port $p" { Remove-PrinterPort -Name $p; $true } -Defaut $false
-        if ($okP) { Ok "Port supprime : $p" }
-    }
+        Titre 'Ce qui va etre supprime'
+        Info "Logiciels : $(@($logiciels | ForEach-Object DisplayName) -join ', ')"
+        Info "Files     : $(@($files | ForEach-Object Name) -join ', ')"
+        Info "Ports     : $($ports -join ', ')"
+        Info "Pilotes   : $($noms -join ', ')"
+        Info "Packages  : $(@($pkgs | ForEach-Object Driver) -join ', ')"
+        if (-not ($logiciels -or $files -or $noms -or $pkgs)) { Ok "Rien a nettoyer pour '$Filtre'."; return }
+        $autres = @($toutes | Where-Object { $noms -contains $_.DriverName -and @($files | ForEach-Object Name) -notcontains $_.Name })
+        if ($autres) { Warn "D'autres files utilisent ces pilotes et seront cassees : $($autres.Name -join ', ')" }
+        if (-not (Confirmer 'Confirmer le nettoyage complet ?')) { Info 'Annule, rien n a ete modifie.'; return }
 
-    Titre 'Pilotes et packages'
-    foreach ($n in $noms) {
-        $okD = Invoke-Etape "Suppression du pilote '$n'" { Remove-PrinterDriver -Name $n -RemoveFromDriverStore; $true } -Defaut $false `
-            -Conseil 'encore utilise par une file, ou verrouille : le package sera retire par pnputil ci-dessous'
-        if ($okD) { Ok "Pilote supprime (avec package) : $n" }
-    }
-    $restants = @(Invoke-Etape 'Relecture du magasin de pilotes' { @(Get-WindowsDriver -Online | ForEach-Object Driver) } -Defaut @())
-    foreach ($pkg in $pkgs) {
-        if ($restants -notcontains $pkg.Driver) { continue }
-        [void](Invoke-Natif "Suppression du package $($pkg.Driver)" 'pnputil.exe' @('/delete-driver', $pkg.Driver, '/uninstall', '/force') `
-            -CodesOk 0, 3010 -Conseil 'redemarre puis relance -Nettoyer')
-    }
+        Titre 'Point de restauration'
+        $pr = Invoke-Etape 'Creation du point de restauration' {
+            Checkpoint-Computer -Description 'Avant nettoyage imprimante HP' -RestorePointType MODIFY_SETTINGS; $true
+        } -Conseil 'protection systeme desactivee, ou deja un point de moins de 24 h' -Defaut $false
+        if ($pr) { Ok 'Point de restauration cree.' }
+        elseif (-not (Confirmer 'Continuer sans point de restauration ?')) { Info 'Annule, rien n a ete modifie.'; return }
 
-    Show-Synthese 'Nettoyage termine sans erreur.'
-    Info 'REDEMARRE LE PC, puis : .\Depannage-HP-8120e.ps1 -Installer'
-}
-
-# --- 3. INSTALLATION -----------------------------------------------------------
-if ($PSCmdlet.ParameterSetName -eq 'Installation') {
-    if (-not (Test-Spouleur) -and -not (Start-SpouleurGaranti)) { throw 'Spouleur impossible a demarrer : installation impossible. Redemarre le PC.' }
-
-    Titre "Recherche de l'imprimante"
-    $ipImp = Resolve-IPImprimante
-    if (-not $ipImp) { throw "IP de l'imprimante inconnue -> relance avec -IP x.x.x.x (affichee sur l'ecran de l'imprimante)." }
-    if (-not (Test-IdentiteIP $ipImp) -and -not (Confirmer "Continuer quand meme avec $ipImp ?")) { Info 'Annule.'; return }
-    $ciblePort = Resolve-CiblePort $ipImp
-
-    if (-not $Installeur) {
-        Titre 'Telechargement du pilote complet HP'
-        $Installeur = Join-Path "$env:USERPROFILE\Downloads" (Split-Path $UrlInstalleur -Leaf)
-        if (-not (Test-Path $Installeur)) {
-            Info "Telechargement de $UrlInstalleur ..."
-            $okDl = Invoke-Etape 'Telechargement du pilote HP' {
-                [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-                $ProgressPreference = 'SilentlyContinue'   # Invoke-WebRequest est tres lent avec la barre en PS 5.1
-                Invoke-WebRequest -Uri $UrlInstalleur -OutFile $Installeur -UseBasicParsing
-                $true
-            } -Conseil 'pas d acces Internet, proxy ou lien HP perime' -Defaut $false
-            if (-not $okDl) {
-                if (Test-Path $Installeur) { Remove-Item $Installeur -Force -ErrorAction SilentlyContinue }   # fichier partiel
-                [void](Invoke-Etape 'Ouverture de la page support HP' { Start-Process $PageSupportHP })
-                throw "Pilote non telecharge -> telecharge-le depuis $PageSupportHP puis relance avec -Installeur <chemin du .exe>."
+        Titre 'Desinstallation du logiciel HP'
+        foreach ($l in $logiciels) {
+            if (-not $l.Commande) { Warn "$($l.DisplayName) : pas de commande de desinstallation dans le registre -> desinstalle-le via Applications."; continue }
+            Info "Lancement : $($l.Commande) (refuse le redemarrage)"
+            $proc = Invoke-Etape "Desinstallation de $($l.DisplayName)" {
+                Start-Process -FilePath 'cmd.exe' -ArgumentList "/c `"$($l.Commande)`"" -PassThru
+            } -Conseil 'desinstalle-le via Parametres > Applications'
+            if ($proc) {
+                $proc.WaitForExit()
+                # 0 = OK, 1605 = deja absent, 1641/3010 = OK avec redemarrage requis
+                if ($proc.ExitCode -in 0, 1605, 1641, 3010) { Ok "$($l.DisplayName) desinstalle (code $($proc.ExitCode))." }
+                else { Warn "$($l.DisplayName) : desinstalleur termine avec le code $($proc.ExitCode) -> verifie dans Parametres > Applications." }
             }
         }
-    }
-    $taille = (Get-Item $Installeur).Length
-    if ($taille -lt 1MB) { throw "Installeur suspect ($taille octets) : telechargement incomplet ? Supprime $Installeur et relance." }
-    Ok "Installeur : $Installeur ($([math]::Round($taille / 1MB, 1)) Mo)"
 
-    $sig = Invoke-Etape "Verification de la signature de l'installeur" { Get-AuthenticodeSignature $Installeur } -Fatal
-    $signataire = if ($sig.SignerCertificate) { $sig.SignerCertificate.Subject } else { '(aucun)' }
-    if ($sig.Status -ne 'Valid' -or $signataire -notmatch 'HP Inc|Hewlett') {
-        Warn "Signature inattendue : $($sig.Status) - $signataire"
-        if (-not (Confirmer 'Lancer quand meme ?')) { Info 'Annule.'; return }
-    } else { Ok "Signe par : $signataire" }
-
-    if (Get-FilesCibles) { Warn "Une file '$Filtre' existe deja : le nettoyage n'a pas ete fait ou pas termine." }
-
-    Titre 'Assistant HP'
-    [void](Invoke-Etape 'Deblocage du fichier telecharge' { Unblock-File $Installeur })
-    Info "Dans l'assistant : connexion RESEAU (pas USB), refuse HP Smart, le compte HP, les options facultatives et le redemarrage."
-    # WaitForExit plutot que -Wait : en PS 5.1, -Wait attend aussi les processus enfants persistants.
-    $proc = Invoke-Etape "Lancement de l'installeur HP" { Start-Process -FilePath $Installeur -PassThru } -Fatal `
-        -Conseil 'controle de compte utilisateur refuse ou antivirus bloquant'
-    $proc.WaitForExit()
-    if ($proc.ExitCode -ne 0) { Warn "L'installeur HP s'est termine avec le code $($proc.ExitCode) (pas forcement une erreur avec Easy Start, la suite le dira)." }
-    $limite = (Get-Date).AddMinutes(10)
-    do { Start-Sleep -Seconds 5 } while ((Get-Date) -lt $limite -and
-        (Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path -like "$env:TEMP*" -and $_.Company -match 'HP|Hewlett' }))
-    if (-not (Confirmer "L'assistant HP est-il completement termine ?")) { Info 'Relance -Installer une fois l assistant fini.'; return }
-
-    Titre "File d'impression"
-    $files = @(Get-FilesCibles -Fatal)
-    if ($files) {
-        $file = $files[0]
-        Ok "File creee par l'assistant : $($file.Name) ($($file.PortName))"
-        $port = New-PortTCP $ciblePort
-        if ($file.PortName -ne $port) {
-            $okS = Invoke-Etape "Bascule de la file sur $port" { Set-Printer -Name $file.Name -PortName $port; $true } -Defaut $false `
-                -Conseil 'fais-le a la main : Proprietes de l imprimante > Ports'
-            if ($okS) { Ok "File basculee sur $port." }
-        }
-    } else {
-        Warn "L'assistant n'a pas cree de file : creation depuis le pilote installe."
-        $file = Add-FileDepuisMagasin $ciblePort
-    }
-    if ($ciblePort -eq $ipImp) { Info "Fixe l'IP $ipImp sur la box (reservation DHCP), sinon le port cassera au prochain changement d'adresse." }
-
-    Test-Impression $file.Name
-    Show-Synthese 'Installation terminee, page de test partie vers l imprimante.'
-}
-
-# --- E. EXPORT DE LA REFERENCE (PC qui imprime) -------------------------------
-if ($PSCmdlet.ParameterSetName -eq 'Export') {
-    if (-not (Test-Spouleur)) { throw 'Spouleur arrete : impossible de lire la configuration de reference.' }
-    $files = @(Get-FilesCibles -Fatal)
-    if (-not $files) { throw "Aucune file '$Filtre' sur ce PC : rien a exporter (verifie -Filtre)." }
-    $file = $files[0]
-    if ($files.Count -gt 1) {
-        for ($i = 0; $i -lt $files.Count; $i++) { Info "  [$i] $($files[$i].Name)" }
-        $choix = -1
-        while (-not ([int]::TryParse((Read-Host "File a exporter (0-$($files.Count - 1))"), [ref]$choix) -and $choix -ge 0 -and $choix -lt $files.Count)) {
-            Write-Host '  Numero invalide.' -ForegroundColor Yellow
-        }
-        $file = $files[$choix]
-    }
-    Titre "Reference : '$($file.Name)'"
-    Warn 'Verifie que cette imprimante imprime bien depuis ce PC : la reference ne vaut que si elle fonctionne.'
-
-    $pilote = Invoke-Etape "Lecture du pilote '$($file.DriverName)'" { Get-PrinterDriver -Name $file.DriverName } -Fatal
-    if (-not $pilote.InfPath) { throw "Le pilote '$($pilote.Name)' n'indique pas son INF : export impossible." }
-    $pkg = @(Get-PackagesMagasin @($pilote) -Fatal) | Select-Object -First 1
-    # Pas de package tiers : pilote integre a Windows (son INF est dans le magasin mais n'est pas un oemNN.inf).
-    $integre = (-not $pkg) -and ($pilote.InfPath -match '\\DriverStore\\FileRepository\\') -and (Test-Path $pilote.InfPath)
-    if (-not $pkg -and -not $integre) { throw "Package du pilote introuvable dans le magasin (INF $($pilote.InfPath))." }
-    if ($integre) { Info "Pilote integre a Windows ($(Split-Path $pilote.InfPath -Leaf)) : rien a copier, l'import l'installera par son nom." }
-    $port = Invoke-Etape "Lecture du port '$($file.PortName)'" { Get-PrinterPort -Name $file.PortName } -Fatal
-    $cfg  = Invoke-Etape 'Lecture des preferences d impression' { Get-PrintConfiguration -PrinterName $file.Name } `
-                -Conseil 'les preferences (couleur, recto-verso...) ne seront pas copiees'
-
-    $travail = Join-Path $env:TEMP ("ref-imprimante-{0:yyyyMMddHHmmss}" -f (Get-Date))
-    $dossierPilote = Join-Path $travail 'pilote'
-    $dossierReg    = Join-Path $travail 'registre'
-    Invoke-Etape 'Creation du dossier de travail' {
-        [void](New-Item -ItemType Directory -Path $dossierPilote -Force); [void](New-Item -ItemType Directory -Path $dossierReg -Force)
-    } -Fatal
-    try {
-        Titre 'Collecte'
-        if (-not $integre) {
-            Info "Export du package $($pkg.Driver)..."
-            [void](Invoke-Natif "Export du pilote $($pkg.Driver)" 'pnputil.exe' @('/export-driver', $pkg.Driver, $dossierPilote) -Fatal `
-                -Conseil 'pnputil /export-driver exige Windows 10 1607 ou plus recent')
+        Titre 'Files'
+        foreach ($f in $files) {
+            [void](Invoke-Etape "Annulation des jobs de '$($f.Name)'" { Get-PrintJob -PrinterName $f.Name | Remove-PrintJob })
+            $okF = Invoke-Etape "Suppression de la file '$($f.Name)'" { Remove-Printer -Name $f.Name; $true } -Defaut $false `
+                -Conseil 'supprime-la a la main dans Parametres > Imprimantes'
+            if ($okF) { Ok "File supprimee : $($f.Name)" }
         }
 
-        Info 'Instantane complet de la configuration (file, WMI, port, pilote, preferences, peripherique, registre)...'
-        $instantane = Get-InstantaneComplet $file
-
-        # Copies .reg lisibles, pour inspection humaine (la comparaison utilise l'instantane).
-        $cles = [ordered]@{
-            'file'       = "HKLM\$RegPrint\Printers\$($file.Name)"
-            'port'       = if ($instantane.CleRegistrePort) { "HKLM\$($instantane.CleRegistrePort)" } else { $null }
-            'pilote'     = if ($instantane.CleRegistrePilote) { "HKLM\$($instantane.CleRegistrePilote)" } else { $null }
-            'strategies' = 'HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Printers'
-            'spouleur'   = 'HKLM\SYSTEM\CurrentControlSet\Services\Spooler'
-        }
-        foreach ($nom in $cles.Keys) {
-            if (-not $cles[$nom]) { continue }
-            if (-not [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey(($cles[$nom] -replace '^HKLM\\', ''))) { Info "Cle absente (normal) : $($cles[$nom])"; continue }
-            [void](Invoke-Natif "Export registre $nom" 'reg.exe' @('export', $cles[$nom], (Join-Path $dossierReg "$nom.reg"), '/y'))
-        }
-
-        $paquet = @(Invoke-Etape 'Empreintes du paquet' {
-            Get-FichiersRelatifs $travail | ForEach-Object {
-                [pscustomobject]@{ Chemin = $_; Sha256 = (Get-FileHash -LiteralPath (Join-Path $travail $_) -Algorithm SHA256).Hash }
+        Titre 'Spouleur'
+        try {
+            Invoke-Etape 'Arret du spouleur' { Stop-Service -Name Spooler -Force } -Fatal -Conseil 'redemarre le PC et relance -Nettoyer'
+            $script:SpouleurArretParScript = $true
+            $restants = @(Invoke-Etape 'Purge du dossier spool' {
+                Get-ChildItem "$env:SystemRoot\System32\spool\PRINTERS" | Remove-Item -Force -ErrorAction SilentlyContinue
+                @(Get-ChildItem "$env:SystemRoot\System32\spool\PRINTERS")
+            } -Defaut @())
+            if ($restants) { Warn "$($restants.Count) fichier(s) verrouille(s) dans le dossier spool : ils partiront au redemarrage." } else { Ok 'Dossier spool purge.' }
+        } finally {
+            if ($script:SpouleurArretParScript) {
+                if (Start-SpouleurGaranti) { Ok 'Spouleur redemarre.' }
+                else { throw 'Spouleur non redemarre : la suite (pilotes) est annulee. Redemarre le PC puis relance -Nettoyer.' }
             }
-        } -Fatal)
-        if (-not $integre -and -not @($paquet | Where-Object { $_.Chemin -match '\.inf$' })) { throw 'Le package exporte ne contient aucun fichier INF.' }
-
-        $os   = Invoke-Etape 'Lecture de la version de Windows' { Get-CimInstance Win32_OperatingSystem } -Fatal
-        $hote = Get-Val $port 'PrinterHostAddress'
-        $reference = [ordered]@{
-            Format      = 2
-            Cree        = (Get-Date).ToString('s')
-            Machine     = $env:COMPUTERNAME
-            Windows     = [ordered]@{ Version = $os.Version; Build = $os.BuildNumber; Architecture = $env:PROCESSOR_ARCHITECTURE }
-            File        = [ordered]@{ Nom = $file.Name; Pilote = $file.DriverName; Processeur = $file.PrintProcessor; Donnees = $file.Datatype }
-            Pilote      = [ordered]@{
-                Nom = $pilote.Name; Type = $pilote.MajorVersion; Version = (Format-Version $pilote.DriverVersion)
-                Fabricant = $pilote.Manufacturer; Package = $(if ($pkg) { $pkg.Driver }); InfOrigine = (Split-Path $pilote.InfPath -Leaf)
-                Integre = [bool]$integre
-            }
-            Port        = [ordered]@{ Nom = $port.Name; Description = $port.Description; Hote = $hote }
-            PrintTicket = if ($cfg) { $cfg.PrintTicketXML } else { $null }
-            Instantane  = $instantane
-            FichiersPilote    = @(Get-EmpreinteFichiers (Get-FichiersPilote $pilote))
-            ComposantsWindows = @(Get-EmpreinteComposantsWindows)
-            Paquet      = $paquet
         }
-        $absents = @($reference.FichiersPilote | Where-Object { -not $_.Sha256 })
-        if ($absents) { Warn "Fichiers du pilote introuvables sur la reference : $($absents.Nom -join ', ')" }
 
-        Invoke-Etape 'Ecriture de reference.json' {
-            $reference | ConvertTo-Json -Depth 8 | Set-Content -Path (Join-Path $travail 'reference.json') -Encoding UTF8
-        } -Fatal
+        Titre 'Ports'
+        foreach ($p in $ports) {
+            $utilise = @(Invoke-Etape "Verification de l'usage du port $p" { Get-Printer | Where-Object PortName -eq $p } -Defaut @('?'))
+            if ($utilise) { Info "Port $p conserve (encore utilise ou verification impossible)."; continue }
+            $okP = Invoke-Etape "Suppression du port $p" { Remove-PrinterPort -Name $p; $true } -Defaut $false
+            if ($okP) { Ok "Port supprime : $p" }
+        }
 
-        $destination = if ($Dossier) { $Dossier } else { [Environment]::GetFolderPath('Desktop') }
-        $zip = Join-Path $destination ("reference-imprimante-{0}-{1:yyyyMMdd-HHmm}.zip" -f $env:COMPUTERNAME, (Get-Date))
-        Invoke-Etape 'Creation du zip' { Compress-Archive -Path (Join-Path $travail '*') -DestinationPath $zip -Force } -Fatal `
-            -Conseil 'espace disque insuffisant ou dossier en lecture seule (-Dossier pour en choisir un autre)'
+        Titre 'Pilotes et packages'
+        foreach ($n in $noms) {
+            $okD = Invoke-Etape "Suppression du pilote '$n'" { Remove-PrinterDriver -Name $n -RemoveFromDriverStore; $true } -Defaut $false `
+                -Conseil 'encore utilise par une file, ou verrouille : le package sera retire par pnputil ci-dessous'
+            if ($okD) { Ok "Pilote supprime (avec package) : $n" }
+        }
+        $restants = @(Invoke-Etape 'Relecture du magasin de pilotes' { @(Get-WindowsDriver -Online | ForEach-Object Driver) } -Defaut @())
+        foreach ($pkg in $pkgs) {
+            if ($restants -notcontains $pkg.Driver) { continue }
+            [void](Invoke-Natif "Suppression du package $($pkg.Driver)" 'pnputil.exe' @('/delete-driver', $pkg.Driver, '/uninstall', '/force') `
+                -CodesOk 0, 3010 -Conseil 'redemarre puis relance -Nettoyer')
+        }
 
-        Titre 'Resume de la reference'
-        $w = $instantane.Wmi
-        Info "File       : $($file.Name) - processeur $($file.PrintProcessor) / $($file.Datatype) - rendu $(Get-Val $instantane.File 'RenderingMode')"
-        Info "Spouleur   : direct=$(Get-Val $w 'Direct') file=$(Get-Val $w 'Queued') rawOnly=$(Get-Val $w 'RawOnly') bidi=$(Get-Val $w 'EnableBIDI') attributs=$(Get-Val $w 'Attributes')"
-        Info "Port       : $($port.Name) - $($port.Description) - hote $hote - protocole $(Get-Val $instantane.Port 'Protocol') - numero $(Get-Val $instantane.Port 'PortNumber') - SNMP $(Get-Val $instantane.Port 'SNMPEnabled')"
-        Info "Pilote     : $($pilote.Name) $($reference.Pilote.Version) (v$($pilote.MajorVersion)) - $($reference.FichiersPilote.Count) fichiers"
-        Info "Peripherique : $(@($instantane.ProprietesPeripherique.Keys).Count) proprietes - registre : $(($instantane.Registre.Values | ForEach-Object { $_.Count } | Measure-Object -Sum).Sum) valeurs"
-        Ok "Reference exportee : $zip ($([math]::Round((Get-Item $zip).Length / 1MB, 1)) Mo)"
-        Info 'Copie ce zip sur le PC en panne (cle USB, lien de partage) puis : .\Depannage-HP-8120e.ps1 -Importer <zip>'
-    } finally {
-        Remove-Item $travail -Recurse -Force -ErrorAction SilentlyContinue
+        Show-Synthese 'Nettoyage termine sans erreur.'
+        Info 'REDEMARRE LE PC, puis : .\Depannage-HP-8120e.ps1 -Installer'
     }
-    Show-Synthese 'Export termine.'
-}
 
-# --- I. IMPORT DE LA REFERENCE (PC en panne) -----------------------------------
-if ($PSCmdlet.ParameterSetName -eq 'Import') {
-    $travail = Join-Path $env:TEMP ("import-imprimante-{0:yyyyMMddHHmmss}" -f (Get-Date))
-    try {
-        Titre 'Lecture du paquet de reference'
-        Invoke-Etape 'Decompression du zip' { Expand-Archive -Path $Importer -DestinationPath $travail -Force } -Fatal -Conseil 'zip incomplet ? Recopie-le'
-        $ref = Invoke-Etape 'Lecture de reference.json' { Get-Content (Join-Path $travail 'reference.json') -Raw -Encoding UTF8 | ConvertFrom-Json } -Fatal `
-            -Conseil 'ce zip a-t-il ete produit par -Exporter ?'
-        if ($ref.Format -ne 2) { throw "Format de reference $($ref.Format) non supporte : refais l'export avec cette version du script." }
-        Info "Reference : $($ref.Machine) du $($ref.Cree) - Windows $($ref.Windows.Version) build $($ref.Windows.Build)"
-        Info "Pilote    : $($ref.Pilote.Nom) $($ref.Pilote.Version) (v$($ref.Pilote.Type)) - file '$($ref.File.Nom)' - port $($ref.Port.Description)"
+    # --- 3. INSTALLATION -----------------------------------------------------------
+    if ($Mode -eq 'Installation') {
+        if (-not (Test-Spouleur) -and -not (Start-SpouleurGaranti)) { throw 'Spouleur impossible a demarrer : installation impossible. Redemarre le PC.' }
 
-        $alteres = @(Test-IntegritePaquet $travail $ref.Paquet)
-        if ($alteres) { throw "Paquet altere pendant la copie ($($alteres.Count) fichier(s), ex. $($alteres[0])) : recopie le zip." }
-        Ok "Integrite du paquet verifiee ($(@($ref.Paquet).Count) fichiers)."
-
-        $os = Invoke-Etape 'Lecture de la version de Windows' { Get-CimInstance Win32_OperatingSystem } -Fatal
-        if ($env:PROCESSOR_ARCHITECTURE -ne $ref.Windows.Architecture) { throw "Architecture differente ($env:PROCESSOR_ARCHITECTURE ici, $($ref.Windows.Architecture) sur la reference) : pilote incompatible." }
-        if ($os.BuildNumber -ne $ref.Windows.Build) { Info "Build Windows different (ici $($os.BuildNumber), reference $($ref.Windows.Build)) : des versions differentes de composants Windows sont normales." }
-        if (-not (Test-Spouleur) -and -not (Start-SpouleurGaranti)) { throw 'Spouleur impossible a demarrer.' }
-
-        # ===== 1. Comparaison (aucune modification) =====
-        Show-Comparaison 'Composants Windows d impression' (Compare-Empreintes $ref.ComposantsWindows (Get-EmpreinteComposantsWindows))
-        $corrompusWin = @(Compare-Empreintes $ref.ComposantsWindows (Get-EmpreinteComposantsWindows) | Where-Object Etat -eq 'CORROMPU_PROBABLE')
-        if ($corrompusWin) { Warn "Composant(s) Windows corrompu(s) : $($corrompusWin.Nom -join ', ') -> -ReparerWindows est prioritaire, le pilote seul ne suffira pas." }
-
-        $piloteLocal = Invoke-Etape "Lecture du pilote local '$($ref.Pilote.Nom)'" { Get-PrinterDriver -Name $ref.Pilote.Nom -ErrorAction SilentlyContinue }
-        $avant = @()
-        if ($piloteLocal) {
-            $avant = @(Compare-Empreintes $ref.FichiersPilote (Get-EmpreinteFichiers (Get-FichiersPilote $piloteLocal)))
-            Show-Comparaison 'Fichiers du pilote' $avant
-            if (-not @($avant | Where-Object Etat -ne 'IDENTIQUE')) {
-                Ok "Fichiers du pilote identiques a la reference : la panne n'est PAS dans les fichiers du pilote (voir composants Windows et configuration ci-dessous)."
-            }
-        } else { Info "Pilote '$($ref.Pilote.Nom)' absent de ce PC." }
-
-        $filesExistantes = @(Get-FilesCibles -Fatal)
-        if ($filesExistantes) {
-            Info "File locale comparee : '$($filesExistantes[0].Name)'"
-            Compare-InstantaneComplet $ref.Instantane (Get-InstantaneComplet $filesExistantes[0])
-        }
-
-        if ($filesExistantes -or ($piloteLocal -and @($avant | Where-Object Etat -ne 'IDENTIQUE'))) {
-            Warn "Une file ou un pilote '$Filtre' existe deja ici : Windows ne remplace pas un pilote installe et une file existante garderait ses reglages. Lance -Nettoyer, redemarre, puis relance -Importer pour appliquer la reference."
-            Show-Synthese 'Comparaison terminee, rien n a ete modifie.'
-            return
-        }
-        if (-not (Confirmer 'Appliquer la configuration de reference sur ce PC ?')) { Show-Synthese 'Comparaison terminee, rien n a ete modifie.'; return }
-
-        # ===== 2. Application =====
-        Titre 'Pilote de reference'
-        $piloteIntegre = [bool](Get-Val $ref.Pilote 'Integre')
-        $dossierPaquetPilote = Join-Path $travail 'pilote'
-        if ($piloteIntegre) {
-            Info "Pilote integre a Windows ($($ref.Pilote.InfOrigine)) : installation par son nom, sans package."
-        } elseif (Test-Path $dossierPaquetPilote) {
-            foreach ($inf in Get-ChildItem $dossierPaquetPilote -Filter *.inf -Recurse) {
-                [void](Invoke-Natif "Ajout du package $($inf.Name) au magasin" 'pnputil.exe' @('/add-driver', $inf.FullName) -CodesOk 0, 3010 -Fatal `
-                    -Conseil 'package non signe ou refuse par la politique de securite')
-            }
-        } else { throw 'Le paquet de reference ne contient pas le pilote (dossier pilote absent) : refais l export.' }
-        if (-not $piloteLocal) {
-            Invoke-Etape "Installation du pilote '$($ref.Pilote.Nom)'" { Add-PrinterDriver -Name $ref.Pilote.Nom } -Fatal `
-                -Conseil $(if ($piloteIntegre) { 'pilote integre absent de cette version de Windows' } else { 'le nom du pilote ne correspond a aucun modele du package' })
-        }
-        Ok "Pilote installe : $($ref.Pilote.Nom)"
-
-        Titre 'Port'
-        $refPort = $ref.Instantane.Port
-        $hoteRef = $ref.Port.Hote
-        if (-not $NomHote -and $hoteRef -and -not (Test-AdresseIPv4 $hoteRef)) {
-            Info "La reference pointe vers le nom '$hoteRef' : meme nom utilise ici."
-            $NomHote = $hoteRef
-        }
-        $ipImp = if ($IP) { $IP } elseif ($NomHote) { Resolve-IPImprimante } elseif ($hoteRef) { $hoteRef } else { Resolve-IPImprimante }
-        if (-not $ipImp) { throw "IP de l'imprimante inconnue -> relance avec -IP x.x.x.x ou -NomHote." }
-        if (-not (Test-IdentiteIP $ipImp) -and -not (Confirmer "Continuer avec $ipImp ?")) { Info 'Annule : pilote installe, aucune file creee.'; return }
+        Titre "Recherche de l'imprimante"
+        $ipImp = Resolve-IPImprimante
+        if (-not $ipImp) { throw "IP de l'imprimante inconnue -> relance avec -IP x.x.x.x (affichee sur l'ecran de l'imprimante)." }
+        if (-not (Test-IdentiteIP $ipImp) -and -not (Confirmer "Continuer quand meme avec $ipImp ?")) { Info 'Annule.'; return }
         $ciblePort = Resolve-CiblePort $ipImp
-        $nomPort = Get-NomPort $ciblePort
-        if ($ref.Port.Description -match 'WSD') {
-            Warn "La reference utilise un port WSD : remplace VOLONTAIREMENT par un port TCP/IP standard. WSD est concu pour suivre l'imprimante si son IP change, mais il est souvent instable (jobs perdus, imprimante hors ligne). Fixe plutot l'IP par une reservation DHCP sur la box."
-            $nomPort = New-PortTCP $ciblePort
-        } elseif (-not (Invoke-Etape "Lecture du port $nomPort" { Get-PrinterPort -Name $nomPort -ErrorAction SilentlyContinue })) {
-            $proto = Get-Val $refPort 'Protocol'
-            $paramsPort = @{ Name = $nomPort }
-            if ("$proto" -match '^(2|LPR)$') {
-                $paramsPort.LprHostAddress = $ciblePort
-                $paramsPort.LprQueueName   = Get-Val $refPort 'LprQueueName'
-                if ((Get-Val $refPort 'LprByteCounting') -eq 'True') { $paramsPort.LprByteCounting = $true }
-            } else {
-                $paramsPort.PrinterHostAddress = $ciblePort
-                $num = Get-Val $refPort 'PortNumber'
-                $paramsPort.PortNumber = if ($num) { [int]$num } else { 9100 }
-            }
-            if ((Get-Val $refPort 'SNMPEnabled') -eq 'True') {
-                $paramsPort.SNMP = if (Get-Val $refPort 'SNMPIndex') { [int](Get-Val $refPort 'SNMPIndex') } else { 1 }
-                $paramsPort.SNMPCommunity = if (Get-Val $refPort 'SNMPCommunity') { Get-Val $refPort 'SNMPCommunity' } else { 'public' }
-            }
-            Invoke-Etape "Creation du port $nomPort (copie de '$($ref.Port.Nom)')" { Add-PrinterPort @args } -Fatal -Conseil 'verifie l adresse IP'
-            Ok "Port $nomPort cree a l'identique de la reference ($(($paramsPort.Keys | Where-Object { $_ -ne 'Name' } | ForEach-Object { "$_=$($paramsPort[$_])" }) -join ', '))."
-        }
 
-        Titre 'File'
-        $nomFile = $ref.File.Nom
-        Invoke-Etape "Creation de la file '$nomFile'" { Add-Printer -Name $nomFile -DriverName $ref.Pilote.Nom -PortName $nomPort } -Fatal `
-            -Conseil 'une file du meme nom existe-t-elle deja ?'
-        Ok "File creee : $nomFile sur $nomPort"
-
-        # Reglages de la file (Set-Printer), un par un pour isoler un echec.
-        $refFile = $ref.Instantane.File
-        $reglages = [ordered]@{
-            PrintProcessor = 'PrintProcessor'; Datatype = 'Datatype'; RenderingMode = 'RenderingMode'; KeepPrintedJobs = 'KeepPrintedJobs'
-            Priority = 'Priority'; DefaultJobPriority = 'DefaultJobPriority'; StartTime = 'StartTime'; UntilTime = 'UntilTime'
-            Location = 'Location'; Comment = 'Comment'; SeparatorPageFile = 'SeparatorPageFile'; WorkflowPolicy = 'WorkflowPolicy'
-            DisableBranchOfficeLogging = 'DisableBranchOfficeLogging'
-        }
-        foreach ($param in $reglages.Keys) {
-            $v = Get-Val $refFile $reglages[$param]
-            if ($null -eq $v -or "$v" -eq '') { continue }
-            if ($v -in 'True', 'False') { $v = ($v -eq 'True') }
-            $okR = Invoke-Etape "Reglage $param = $v" { $h = @{ Name = $nomFile }; $h[$param] = $v; Set-Printer @h; $true } -Defaut $false
-            if ($okR) { Info "  $param = $v" }
-        }
-        foreach ($securite in 'Shared', 'Published', 'PermissionSDDL') {
-            if ((Get-Val $refFile $securite) -and (Get-Val $refFile $securite) -ne 'False') { Info "  $securite non copie volontairement (partage et droits : a decider sur ce PC)." }
-        }
-
-        # Options du spouleur (onglet Avance) : proprietes WMI en lecture/ecriture.
-        $refWmi = $ref.Instantane.Wmi
-        $wmi = Invoke-Etape "Lecture WMI de '$nomFile'" { Get-CimInstance Win32_Printer | Where-Object Name -eq $nomFile }
-        if ($wmi) {
-            foreach ($opt in 'Queued', 'Direct', 'DoCompleteFirst', 'EnableDevQueryPrint', 'KeepPrintedJobs', 'EnableBIDI', 'RawOnly', 'WorkOffline') {
-                $v = Get-Val $refWmi $opt
-                if ($v -notin 'True', 'False') { continue }
-                $b = ($v -eq 'True')
-                if ([bool](Get-Val $wmi $opt) -eq $b) { continue }
-                $okO = Invoke-Etape "Option spouleur $opt = $b" { Set-CimInstance -InputObject $wmi -Property @{ $opt = $b }; $true } -Defaut $false
-                if ($okO) { Info "  $opt = $b" }
+        if (-not $Installeur) {
+            Titre 'Telechargement du pilote complet HP'
+            $Installeur = Join-Path "$env:USERPROFILE\Downloads" (Split-Path $UrlInstalleur -Leaf)
+            if (-not (Test-Path $Installeur)) {
+                Info "Telechargement de $UrlInstalleur ..."
+                $okDl = Invoke-Etape 'Telechargement du pilote HP' {
+                    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+                    $ProgressPreference = 'SilentlyContinue'   # Invoke-WebRequest est tres lent avec la barre en PS 5.1
+                    Invoke-WebRequest -Uri $UrlInstalleur -OutFile $Installeur -UseBasicParsing
+                    $true
+                } -Conseil 'pas d acces Internet, proxy ou lien HP perime' -Defaut $false
+                if (-not $okDl) {
+                    if (Test-Path $Installeur) { Remove-Item $Installeur -Force -ErrorAction SilentlyContinue }   # fichier partiel
+                    [void](Invoke-Etape 'Ouverture de la page support HP' { Start-Process $PageSupportHP })
+                    throw "Pilote non telecharge -> telecharge-le depuis $PageSupportHP puis relance avec -Installeur <chemin du .exe>."
+                }
             }
         }
+        $taille = (Get-Item $Installeur).Length
+        if ($taille -lt 1MB) { throw "Installeur suspect ($taille octets) : telechargement incomplet ? Supprime $Installeur et relance." }
+        Ok "Installeur : $Installeur ($([math]::Round($taille / 1MB, 1)) Mo)"
 
-        if ($ref.PrintTicket) {
-            $okPt = Invoke-Etape 'Preferences d impression (PrintTicket)' { Set-PrintConfiguration -PrinterName $nomFile -PrintTicketXml $ref.PrintTicket; $true } `
-                -Conseil 'preferences par defaut conservees, sans impact sur le probleme' -Defaut $false
-            if ($okPt) { Ok 'Preferences d impression copiees.' }
+        $sig = Invoke-Etape "Verification de la signature de l'installeur" { Get-AuthenticodeSignature $Installeur } -Fatal
+        $signataire = if ($sig.SignerCertificate) { $sig.SignerCertificate.Subject } else { '(aucun)' }
+        if ($sig.Status -ne 'Valid' -or $signataire -notmatch 'HP Inc|Hewlett') {
+            Warn "Signature inattendue : $($sig.Status) - $signataire"
+            if (-not (Confirmer 'Lancer quand meme ?')) { Info 'Annule.'; return }
+        } else { Ok "Signe par : $signataire" }
+
+        if (Get-FilesCibles) { Warn "Une file '$Filtre' existe deja : le nettoyage n'a pas ete fait ou pas termine." }
+
+        Titre 'Assistant HP'
+        [void](Invoke-Etape 'Deblocage du fichier telecharge' { Unblock-File $Installeur })
+        Info "Dans l'assistant : connexion RESEAU (pas USB), refuse HP Smart, le compte HP, les options facultatives et le redemarrage."
+        # WaitForExit plutot que -Wait : en PS 5.1, -Wait attend aussi les processus enfants persistants.
+        $proc = Invoke-Etape "Lancement de l'installeur HP" { Start-Process -FilePath $Installeur -PassThru } -Fatal `
+            -Conseil 'controle de compte utilisateur refuse ou antivirus bloquant'
+        $proc.WaitForExit()
+        if ($proc.ExitCode -ne 0) { Warn "L'installeur HP s'est termine avec le code $($proc.ExitCode) (pas forcement une erreur avec Easy Start, la suite le dira)." }
+        $limite = (Get-Date).AddMinutes(10)
+        do { Start-Sleep -Seconds 5 } while ((Get-Date) -lt $limite -and
+            (Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path -like "$env:TEMP*" -and $_.Company -match 'HP|Hewlett' }))
+        if (-not (Confirmer "L'assistant HP est-il completement termine ?")) { Info 'Relance -Installer une fois l assistant fini.'; return }
+
+        Titre "File d'impression"
+        $files = @(Get-FilesCibles -Fatal)
+        if ($files) {
+            $file = $files[0]
+            Ok "File creee par l'assistant : $($file.Name) ($($file.PortName))"
+            $port = New-PortTCP $ciblePort
+            if ($file.PortName -ne $port) {
+                $okS = Invoke-Etape "Bascule de la file sur $port" { Set-Printer -Name $file.Name -PortName $port; $true } -Defaut $false `
+                    -Conseil 'fais-le a la main : Proprietes de l imprimante > Ports'
+                if ($okS) { Ok "File basculee sur $port." }
+            }
+        } else {
+            Warn "L'assistant n'a pas cree de file : creation depuis le pilote installe."
+            $file = Add-FileDepuisMagasin $ciblePort
         }
+        if ($ciblePort -eq $ipImp) { Info "Fixe l'IP $ipImp sur la box (reservation DHCP), sinon le port cassera au prochain changement d'adresse." }
 
-        # Proprietes du peripherique (options installees, etc.) : beaucoup sont en lecture seule, echecs regroupes.
-        $refDev = $ref.Instantane.ProprietesPeripherique
-        $locDev = @(Invoke-Etape 'Lecture des proprietes du peripherique' { Get-PrinterProperty -PrinterName $nomFile } -Defaut @())
-        $appliquees = 0; $refusees = @()
-        foreach ($lp in $locDev) {
-            $v = Get-Val $refDev $lp.PropertyName
-            if ($null -eq $v -or "$v" -eq (ConvertTo-ValeurTexte $lp.Value)) { continue }
-            try { Set-PrinterProperty -PrinterName $nomFile -PropertyName $lp.PropertyName -Value $v; $appliquees++ }
-            catch { $refusees += $lp.PropertyName }
-        }
-        Info "Proprietes du peripherique : $appliquees appliquee(s)$(if ($refusees) { ", $($refusees.Count) refusee(s) (lecture seule) : $($refusees -join ', ')" })."
-        if ($ciblePort -eq $ipImp) { Info "Fixe l'IP $ipImp sur la box (reservation DHCP), ou utilise -NomHote." }
-
-        # ===== 3. Verification =====
-        $fileCreee = Invoke-Etape "Relecture de la file '$nomFile'" { Get-Printer -Name $nomFile }
-        if ($fileCreee) { Compare-InstantaneComplet $ref.Instantane (Get-InstantaneComplet $fileCreee) }
-        $piloteApres = Invoke-Etape 'Relecture du pilote installe' { Get-PrinterDriver -Name $ref.Pilote.Nom }
-        if ($piloteApres) { Show-Comparaison 'Fichiers du pilote apres installation' (Compare-Empreintes $ref.FichiersPilote (Get-EmpreinteFichiers (Get-FichiersPilote $piloteApres))) }
-
-        Test-Impression $nomFile
-        Show-Synthese 'Configuration de reference appliquee, page de test partie.'
-    } finally {
-        Remove-Item $travail -Recurse -Force -ErrorAction SilentlyContinue
+        Test-Impression $file.Name
+        Show-Synthese 'Installation terminee, page de test partie vers l imprimante.'
     }
-}
 
-# --- R. REPARATION WINDOWS ---------------------------------------------------
-if ($PSCmdlet.ParameterSetName -eq 'Reparation') {
-    Titre 'Reparation de l image Windows (DISM, 10-20 min)'
-    Info 'DISM recupere les fichiers sains via Windows Update : Internet requis.'
-    [void](Invoke-Natif 'DISM RestoreHealth' 'DISM.exe' @('/Online', '/Cleanup-Image', '/RestoreHealth') `
-        -Conseil 'voir C:\Windows\Logs\DISM\dism.log ; sans Internet, DISM ne peut pas reparer')
-    Titre 'Verification des fichiers systeme (SFC, 5-15 min)'
-    # Code SFC peu fiable selon les versions : on le signale, le detail est dans CBS.log.
-    $sortieSfc = Invoke-Natif 'SFC /scannow' 'sfc.exe' @('/scannow') -CodesOk 0, 1 `
-        -Conseil 'detail dans C:\Windows\Logs\CBS\CBS.log'
-    ($sortieSfc -join ' ') -replace "`0", '' -split '\s{2,}' | Where-Object { $_ -match 'Windows|Protection|fichier|file' } |
-        Select-Object -Last 3 | ForEach-Object { Info $_ }
-    Show-Synthese 'Reparation terminee sans erreur.'
-    Info 'REDEMARRE le PC, puis refais : -Nettoyer, redemarrage, -Installer.'
-}
+    # --- E. EXPORT DE LA REFERENCE (PC qui imprime) -------------------------------
+    if ($Mode -eq 'Export') {
+        if (-not (Test-Spouleur)) { throw 'Spouleur arrete : impossible de lire la configuration de reference.' }
+        $files = @(Get-FilesCibles -Fatal)
+        if (-not $files) { throw "Aucune file '$Filtre' sur ce PC : rien a exporter (verifie -Filtre)." }
+        $file = $files[0]
+        if ($files.Count -gt 1) {
+            for ($i = 0; $i -lt $files.Count; $i++) { Info "  [$i] $($files[$i].Name)" }
+            $choix = -1
+            while (-not ([int]::TryParse((Read-Host "File a exporter (0-$($files.Count - 1))"), [ref]$choix) -and $choix -ge 0 -and $choix -lt $files.Count)) {
+                Write-Host '  Numero invalide.' -ForegroundColor Yellow
+            }
+            $file = $files[$choix]
+        }
+        Titre "Reference : '$($file.Name)'"
+        Warn 'Verifie que cette imprimante imprime bien depuis ce PC : la reference ne vaut que si elle fonctionne.'
 
-}
-catch {
-    # Erreur fatale : message clair (Invoke-Etape) ou imprevue (avec la ligne en cause).
-    $codeSortie = 1
-    $msg = $_.Exception.Message
-    Write-Host "`nARRET : $msg" -ForegroundColor Red
-    # Un throw "message" du script a pour identifiant le message lui-meme : seule une erreur
-    # venant d'une commande (donc imprevue) merite la ligne en cause.
-    $voulue = ($msg -match ' : echec') -or ($_.FullyQualifiedErrorId -eq $msg)
-    if (-not $voulue -and $_.InvocationInfo -and $_.InvocationInfo.ScriptLineNumber) {
-        Write-Host "  (erreur imprevue ligne $($_.InvocationInfo.ScriptLineNumber) : $($_.InvocationInfo.Line.Trim()))" -ForegroundColor Red
+        $pilote = Invoke-Etape "Lecture du pilote '$($file.DriverName)'" { Get-PrinterDriver -Name $file.DriverName } -Fatal
+        if (-not $pilote.InfPath) { throw "Le pilote '$($pilote.Name)' n'indique pas son INF : export impossible." }
+        $pkg = @(Get-PackagesMagasin @($pilote) -Fatal) | Select-Object -First 1
+        # Pas de package tiers : pilote integre a Windows (son INF est dans le magasin mais n'est pas un oemNN.inf).
+        $integre = (-not $pkg) -and ($pilote.InfPath -match '\\DriverStore\\FileRepository\\') -and (Test-Path $pilote.InfPath)
+        if (-not $pkg -and -not $integre) { throw "Package du pilote introuvable dans le magasin (INF $($pilote.InfPath))." }
+        if ($integre) { Info "Pilote integre a Windows ($(Split-Path $pilote.InfPath -Leaf)) : rien a copier, l'import l'installera par son nom." }
+        $port = Invoke-Etape "Lecture du port '$($file.PortName)'" { Get-PrinterPort -Name $file.PortName } -Fatal
+        $cfg  = Invoke-Etape 'Lecture des preferences d impression' { Get-PrintConfiguration -PrinterName $file.Name } `
+                    -Conseil 'les preferences (couleur, recto-verso...) ne seront pas copiees'
+
+        $travail = Join-Path $env:TEMP ("ref-imprimante-{0:yyyyMMddHHmmss}" -f (Get-Date))
+        $dossierPilote = Join-Path $travail 'pilote'
+        $dossierReg    = Join-Path $travail 'registre'
+        Invoke-Etape 'Creation du dossier de travail' {
+            [void](New-Item -ItemType Directory -Path $dossierPilote -Force); [void](New-Item -ItemType Directory -Path $dossierReg -Force)
+        } -Fatal
+        try {
+            Titre 'Collecte'
+            if (-not $integre) {
+                Info "Export du package $($pkg.Driver)..."
+                [void](Invoke-Natif "Export du pilote $($pkg.Driver)" 'pnputil.exe' @('/export-driver', $pkg.Driver, $dossierPilote) -Fatal `
+                    -Conseil 'pnputil /export-driver exige Windows 10 1607 ou plus recent')
+            }
+
+            Info 'Instantane complet de la configuration (file, WMI, port, pilote, preferences, peripherique, registre)...'
+            $instantane = Get-InstantaneComplet $file
+
+            # Copies .reg lisibles, pour inspection humaine (la comparaison utilise l'instantane).
+            $cles = [ordered]@{
+                'file'       = "HKLM\$RegPrint\Printers\$($file.Name)"
+                'port'       = if ($instantane.CleRegistrePort) { "HKLM\$($instantane.CleRegistrePort)" } else { $null }
+                'pilote'     = if ($instantane.CleRegistrePilote) { "HKLM\$($instantane.CleRegistrePilote)" } else { $null }
+                'strategies' = 'HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Printers'
+                'spouleur'   = 'HKLM\SYSTEM\CurrentControlSet\Services\Spooler'
+            }
+            foreach ($nom in $cles.Keys) {
+                if (-not $cles[$nom]) { continue }
+                if (-not [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey(($cles[$nom] -replace '^HKLM\\', ''))) { Info "Cle absente (normal) : $($cles[$nom])"; continue }
+                [void](Invoke-Natif "Export registre $nom" 'reg.exe' @('export', $cles[$nom], (Join-Path $dossierReg "$nom.reg"), '/y'))
+            }
+
+            $paquet = @(Invoke-Etape 'Empreintes du paquet' {
+                Get-FichiersRelatifs $travail | ForEach-Object {
+                    [pscustomobject]@{ Chemin = $_; Sha256 = (Get-FileHash -LiteralPath (Join-Path $travail $_) -Algorithm SHA256).Hash }
+                }
+            } -Fatal)
+            if (-not $integre -and -not @($paquet | Where-Object { $_.Chemin -match '\.inf$' })) { throw 'Le package exporte ne contient aucun fichier INF.' }
+
+            $os   = Invoke-Etape 'Lecture de la version de Windows' { Get-CimInstance Win32_OperatingSystem } -Fatal
+            $hote = Get-Val $port 'PrinterHostAddress'
+            $reference = [ordered]@{
+                Format      = 2
+                Cree        = (Get-Date).ToString('s')
+                Machine     = $env:COMPUTERNAME
+                Windows     = [ordered]@{ Version = $os.Version; Build = $os.BuildNumber; Architecture = $env:PROCESSOR_ARCHITECTURE }
+                File        = [ordered]@{ Nom = $file.Name; Pilote = $file.DriverName; Processeur = $file.PrintProcessor; Donnees = $file.Datatype }
+                Pilote      = [ordered]@{
+                    Nom = $pilote.Name; Type = $pilote.MajorVersion; Version = (Format-Version $pilote.DriverVersion)
+                    Fabricant = $pilote.Manufacturer; Package = $(if ($pkg) { $pkg.Driver }); InfOrigine = (Split-Path $pilote.InfPath -Leaf)
+                    Integre = [bool]$integre
+                }
+                Port        = [ordered]@{ Nom = $port.Name; Description = $port.Description; Hote = $hote }
+                PrintTicket = if ($cfg) { $cfg.PrintTicketXML } else { $null }
+                Instantane  = $instantane
+                FichiersPilote    = @(Get-EmpreinteFichiers (Get-FichiersPilote $pilote))
+                ComposantsWindows = @(Get-EmpreinteComposantsWindows)
+                Paquet      = $paquet
+            }
+            $absents = @($reference.FichiersPilote | Where-Object { -not $_.Sha256 })
+            if ($absents) { Warn "Fichiers du pilote introuvables sur la reference : $($absents.Nom -join ', ')" }
+
+            Invoke-Etape 'Ecriture de reference.json' {
+                $reference | ConvertTo-Json -Depth 8 | Set-Content -Path (Join-Path $travail 'reference.json') -Encoding UTF8
+            } -Fatal
+
+            $destination = if ($Dossier) { $Dossier } else { [Environment]::GetFolderPath('Desktop') }
+            $zip = Join-Path $destination ("reference-imprimante-{0}-{1:yyyyMMdd-HHmm}.zip" -f $env:COMPUTERNAME, (Get-Date))
+            Invoke-Etape 'Creation du zip' { Compress-Archive -Path (Join-Path $travail '*') -DestinationPath $zip -Force } -Fatal `
+                -Conseil 'espace disque insuffisant ou dossier en lecture seule (-Dossier pour en choisir un autre)'
+
+            Titre 'Resume de la reference'
+            $w = $instantane.Wmi
+            Info "File       : $($file.Name) - processeur $($file.PrintProcessor) / $($file.Datatype) - rendu $(Get-Val $instantane.File 'RenderingMode')"
+            Info "Spouleur   : direct=$(Get-Val $w 'Direct') file=$(Get-Val $w 'Queued') rawOnly=$(Get-Val $w 'RawOnly') bidi=$(Get-Val $w 'EnableBIDI') attributs=$(Get-Val $w 'Attributes')"
+            Info "Port       : $($port.Name) - $($port.Description) - hote $hote - protocole $(Get-Val $instantane.Port 'Protocol') - numero $(Get-Val $instantane.Port 'PortNumber') - SNMP $(Get-Val $instantane.Port 'SNMPEnabled')"
+            Info "Pilote     : $($pilote.Name) $($reference.Pilote.Version) (v$($pilote.MajorVersion)) - $($reference.FichiersPilote.Count) fichiers"
+            Info "Peripherique : $(@($instantane.ProprietesPeripherique.Keys).Count) proprietes - registre : $(($instantane.Registre.Values | ForEach-Object { $_.Count } | Measure-Object -Sum).Sum) valeurs"
+            Ok "Reference exportee : $zip ($([math]::Round((Get-Item $zip).Length / 1MB, 1)) Mo)"
+            Info 'Copie ce zip sur le PC en panne (cle USB, lien de partage) puis : .\Depannage-HP-8120e.ps1 -Importer <zip>'
+        } finally {
+            Remove-Item $travail -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        Show-Synthese 'Export termine.'
     }
+
+    # --- I. IMPORT DE LA REFERENCE (PC en panne) -----------------------------------
+    if ($Mode -eq 'Import') {
+        $travail = Join-Path $env:TEMP ("import-imprimante-{0:yyyyMMddHHmmss}" -f (Get-Date))
+        try {
+            Titre 'Lecture du paquet de reference'
+            Invoke-Etape 'Decompression du zip' { Expand-Archive -Path $Importer -DestinationPath $travail -Force } -Fatal -Conseil 'zip incomplet ? Recopie-le'
+            $ref = Invoke-Etape 'Lecture de reference.json' { Get-Content (Join-Path $travail 'reference.json') -Raw -Encoding UTF8 | ConvertFrom-Json } -Fatal `
+                -Conseil 'ce zip a-t-il ete produit par -Exporter ?'
+            if ($ref.Format -ne 2) { throw "Format de reference $($ref.Format) non supporte : refais l'export avec cette version du script." }
+            Info "Reference : $($ref.Machine) du $($ref.Cree) - Windows $($ref.Windows.Version) build $($ref.Windows.Build)"
+            Info "Pilote    : $($ref.Pilote.Nom) $($ref.Pilote.Version) (v$($ref.Pilote.Type)) - file '$($ref.File.Nom)' - port $($ref.Port.Description)"
+
+            $alteres = @(Test-IntegritePaquet $travail $ref.Paquet)
+            if ($alteres) { throw "Paquet altere pendant la copie ($($alteres.Count) fichier(s), ex. $($alteres[0])) : recopie le zip." }
+            Ok "Integrite du paquet verifiee ($(@($ref.Paquet).Count) fichiers)."
+
+            $os = Invoke-Etape 'Lecture de la version de Windows' { Get-CimInstance Win32_OperatingSystem } -Fatal
+            if ($env:PROCESSOR_ARCHITECTURE -ne $ref.Windows.Architecture) { throw "Architecture differente ($env:PROCESSOR_ARCHITECTURE ici, $($ref.Windows.Architecture) sur la reference) : pilote incompatible." }
+            if ($os.BuildNumber -ne $ref.Windows.Build) { Info "Build Windows different (ici $($os.BuildNumber), reference $($ref.Windows.Build)) : des versions differentes de composants Windows sont normales." }
+            if (-not (Test-Spouleur) -and -not (Start-SpouleurGaranti)) { throw 'Spouleur impossible a demarrer.' }
+
+            # ===== 1. Comparaison (aucune modification) =====
+            Show-Comparaison 'Composants Windows d impression' (Compare-Empreintes $ref.ComposantsWindows (Get-EmpreinteComposantsWindows))
+            $corrompusWin = @(Compare-Empreintes $ref.ComposantsWindows (Get-EmpreinteComposantsWindows) | Where-Object Etat -eq 'CORROMPU_PROBABLE')
+            if ($corrompusWin) { Warn "Composant(s) Windows corrompu(s) : $($corrompusWin.Nom -join ', ') -> -ReparerWindows est prioritaire, le pilote seul ne suffira pas." }
+
+            $piloteLocal = Invoke-Etape "Lecture du pilote local '$($ref.Pilote.Nom)'" { Get-PrinterDriver -Name $ref.Pilote.Nom -ErrorAction SilentlyContinue }
+            $avant = @()
+            if ($piloteLocal) {
+                $avant = @(Compare-Empreintes $ref.FichiersPilote (Get-EmpreinteFichiers (Get-FichiersPilote $piloteLocal)))
+                Show-Comparaison 'Fichiers du pilote' $avant
+                if (-not @($avant | Where-Object Etat -ne 'IDENTIQUE')) {
+                    Ok "Fichiers du pilote identiques a la reference : la panne n'est PAS dans les fichiers du pilote (voir composants Windows et configuration ci-dessous)."
+                }
+            } else { Info "Pilote '$($ref.Pilote.Nom)' absent de ce PC." }
+
+            $filesExistantes = @(Get-FilesCibles -Fatal)
+            if ($filesExistantes) {
+                Info "File locale comparee : '$($filesExistantes[0].Name)'"
+                Compare-InstantaneComplet $ref.Instantane (Get-InstantaneComplet $filesExistantes[0])
+            }
+
+            if ($filesExistantes -or ($piloteLocal -and @($avant | Where-Object Etat -ne 'IDENTIQUE'))) {
+                Warn "Une file ou un pilote '$Filtre' existe deja ici : Windows ne remplace pas un pilote installe et une file existante garderait ses reglages. Lance -Nettoyer, redemarre, puis relance -Importer pour appliquer la reference."
+                Show-Synthese 'Comparaison terminee, rien n a ete modifie.'
+                return
+            }
+            if (-not (Confirmer 'Appliquer la configuration de reference sur ce PC ?')) { Show-Synthese 'Comparaison terminee, rien n a ete modifie.'; return }
+
+            # ===== 2. Application =====
+            Titre 'Pilote de reference'
+            $piloteIntegre = [bool](Get-Val $ref.Pilote 'Integre')
+            $dossierPaquetPilote = Join-Path $travail 'pilote'
+            if ($piloteIntegre) {
+                Info "Pilote integre a Windows ($($ref.Pilote.InfOrigine)) : installation par son nom, sans package."
+            } elseif (Test-Path $dossierPaquetPilote) {
+                foreach ($inf in Get-ChildItem $dossierPaquetPilote -Filter *.inf -Recurse) {
+                    [void](Invoke-Natif "Ajout du package $($inf.Name) au magasin" 'pnputil.exe' @('/add-driver', $inf.FullName) -CodesOk 0, 3010 -Fatal `
+                        -Conseil 'package non signe ou refuse par la politique de securite')
+                }
+            } else { throw 'Le paquet de reference ne contient pas le pilote (dossier pilote absent) : refais l export.' }
+            if (-not $piloteLocal) {
+                Invoke-Etape "Installation du pilote '$($ref.Pilote.Nom)'" { Add-PrinterDriver -Name $ref.Pilote.Nom } -Fatal `
+                    -Conseil $(if ($piloteIntegre) { 'pilote integre absent de cette version de Windows' } else { 'le nom du pilote ne correspond a aucun modele du package' })
+            }
+            Ok "Pilote installe : $($ref.Pilote.Nom)"
+
+            Titre 'Port'
+            $refPort = $ref.Instantane.Port
+            $hoteRef = $ref.Port.Hote
+            if (-not $NomHote -and $hoteRef -and -not (Test-AdresseIPv4 $hoteRef)) {
+                Info "La reference pointe vers le nom '$hoteRef' : meme nom utilise ici."
+                $NomHote = $hoteRef
+            }
+            $ipImp = if ($IP) { $IP } elseif ($NomHote) { Resolve-IPImprimante } elseif ($hoteRef) { $hoteRef } else { Resolve-IPImprimante }
+            if (-not $ipImp) { throw "IP de l'imprimante inconnue -> relance avec -IP x.x.x.x ou -NomHote." }
+            if (-not (Test-IdentiteIP $ipImp) -and -not (Confirmer "Continuer avec $ipImp ?")) { Info 'Annule : pilote installe, aucune file creee.'; return }
+            $ciblePort = Resolve-CiblePort $ipImp
+            $nomPort = Get-NomPort $ciblePort
+            if ($ref.Port.Description -match 'WSD') {
+                Warn "La reference utilise un port WSD : remplace VOLONTAIREMENT par un port TCP/IP standard. WSD est concu pour suivre l'imprimante si son IP change, mais il est souvent instable (jobs perdus, imprimante hors ligne). Fixe plutot l'IP par une reservation DHCP sur la box."
+                $nomPort = New-PortTCP $ciblePort
+            } elseif (-not (Invoke-Etape "Lecture du port $nomPort" { Get-PrinterPort -Name $nomPort -ErrorAction SilentlyContinue })) {
+                $proto = Get-Val $refPort 'Protocol'
+                $paramsPort = @{ Name = $nomPort }
+                if ("$proto" -match '^(2|LPR)$') {
+                    $paramsPort.LprHostAddress = $ciblePort
+                    $paramsPort.LprQueueName   = Get-Val $refPort 'LprQueueName'
+                    if ((Get-Val $refPort 'LprByteCounting') -eq 'True') { $paramsPort.LprByteCounting = $true }
+                } else {
+                    $paramsPort.PrinterHostAddress = $ciblePort
+                    $num = Get-Val $refPort 'PortNumber'
+                    $paramsPort.PortNumber = if ($num) { [int]$num } else { 9100 }
+                }
+                if ((Get-Val $refPort 'SNMPEnabled') -eq 'True') {
+                    $paramsPort.SNMP = if (Get-Val $refPort 'SNMPIndex') { [int](Get-Val $refPort 'SNMPIndex') } else { 1 }
+                    $paramsPort.SNMPCommunity = if (Get-Val $refPort 'SNMPCommunity') { Get-Val $refPort 'SNMPCommunity' } else { 'public' }
+                }
+                Invoke-Etape "Creation du port $nomPort (copie de '$($ref.Port.Nom)')" { Add-PrinterPort @args } -Fatal -Conseil 'verifie l adresse IP'
+                Ok "Port $nomPort cree a l'identique de la reference ($(($paramsPort.Keys | Where-Object { $_ -ne 'Name' } | ForEach-Object { "$_=$($paramsPort[$_])" }) -join ', '))."
+            }
+
+            Titre 'File'
+            $nomFile = $ref.File.Nom
+            Invoke-Etape "Creation de la file '$nomFile'" { Add-Printer -Name $nomFile -DriverName $ref.Pilote.Nom -PortName $nomPort } -Fatal `
+                -Conseil 'une file du meme nom existe-t-elle deja ?'
+            Ok "File creee : $nomFile sur $nomPort"
+
+            # Reglages de la file (Set-Printer), un par un pour isoler un echec.
+            $refFile = $ref.Instantane.File
+            $reglages = [ordered]@{
+                PrintProcessor = 'PrintProcessor'; Datatype = 'Datatype'; RenderingMode = 'RenderingMode'; KeepPrintedJobs = 'KeepPrintedJobs'
+                Priority = 'Priority'; DefaultJobPriority = 'DefaultJobPriority'; StartTime = 'StartTime'; UntilTime = 'UntilTime'
+                Location = 'Location'; Comment = 'Comment'; SeparatorPageFile = 'SeparatorPageFile'; WorkflowPolicy = 'WorkflowPolicy'
+                DisableBranchOfficeLogging = 'DisableBranchOfficeLogging'
+            }
+            foreach ($param in $reglages.Keys) {
+                $v = Get-Val $refFile $reglages[$param]
+                if ($null -eq $v -or "$v" -eq '') { continue }
+                if ($v -in 'True', 'False') { $v = ($v -eq 'True') }
+                $okR = Invoke-Etape "Reglage $param = $v" { $h = @{ Name = $nomFile }; $h[$param] = $v; Set-Printer @h; $true } -Defaut $false
+                if ($okR) { Info "  $param = $v" }
+            }
+            foreach ($securite in 'Shared', 'Published', 'PermissionSDDL') {
+                if ((Get-Val $refFile $securite) -and (Get-Val $refFile $securite) -ne 'False') { Info "  $securite non copie volontairement (partage et droits : a decider sur ce PC)." }
+            }
+
+            # Options du spouleur (onglet Avance) : proprietes WMI en lecture/ecriture.
+            $refWmi = $ref.Instantane.Wmi
+            $wmi = Invoke-Etape "Lecture WMI de '$nomFile'" { Get-CimInstance Win32_Printer | Where-Object Name -eq $nomFile }
+            if ($wmi) {
+                foreach ($opt in 'Queued', 'Direct', 'DoCompleteFirst', 'EnableDevQueryPrint', 'KeepPrintedJobs', 'EnableBIDI', 'RawOnly', 'WorkOffline') {
+                    $v = Get-Val $refWmi $opt
+                    if ($v -notin 'True', 'False') { continue }
+                    $b = ($v -eq 'True')
+                    if ([bool](Get-Val $wmi $opt) -eq $b) { continue }
+                    $okO = Invoke-Etape "Option spouleur $opt = $b" { Set-CimInstance -InputObject $wmi -Property @{ $opt = $b }; $true } -Defaut $false
+                    if ($okO) { Info "  $opt = $b" }
+                }
+            }
+
+            if ($ref.PrintTicket) {
+                $okPt = Invoke-Etape 'Preferences d impression (PrintTicket)' { Set-PrintConfiguration -PrinterName $nomFile -PrintTicketXml $ref.PrintTicket; $true } `
+                    -Conseil 'preferences par defaut conservees, sans impact sur le probleme' -Defaut $false
+                if ($okPt) { Ok 'Preferences d impression copiees.' }
+            }
+
+            # Proprietes du peripherique (options installees, etc.) : beaucoup sont en lecture seule, echecs regroupes.
+            $refDev = $ref.Instantane.ProprietesPeripherique
+            $locDev = @(Invoke-Etape 'Lecture des proprietes du peripherique' { Get-PrinterProperty -PrinterName $nomFile } -Defaut @())
+            $appliquees = 0; $refusees = @()
+            foreach ($lp in $locDev) {
+                $v = Get-Val $refDev $lp.PropertyName
+                if ($null -eq $v -or "$v" -eq (ConvertTo-ValeurTexte $lp.Value)) { continue }
+                try { Set-PrinterProperty -PrinterName $nomFile -PropertyName $lp.PropertyName -Value $v; $appliquees++ }
+                catch { $refusees += $lp.PropertyName }
+            }
+            Info "Proprietes du peripherique : $appliquees appliquee(s)$(if ($refusees) { ", $($refusees.Count) refusee(s) (lecture seule) : $($refusees -join ', ')" })."
+            if ($ciblePort -eq $ipImp) { Info "Fixe l'IP $ipImp sur la box (reservation DHCP), ou utilise -NomHote." }
+
+            # ===== 3. Verification =====
+            $fileCreee = Invoke-Etape "Relecture de la file '$nomFile'" { Get-Printer -Name $nomFile }
+            if ($fileCreee) { Compare-InstantaneComplet $ref.Instantane (Get-InstantaneComplet $fileCreee) }
+            $piloteApres = Invoke-Etape 'Relecture du pilote installe' { Get-PrinterDriver -Name $ref.Pilote.Nom }
+            if ($piloteApres) { Show-Comparaison 'Fichiers du pilote apres installation' (Compare-Empreintes $ref.FichiersPilote (Get-EmpreinteFichiers (Get-FichiersPilote $piloteApres))) }
+
+            Test-Impression $nomFile
+            Show-Synthese 'Configuration de reference appliquee, page de test partie.'
+        } finally {
+            Remove-Item $travail -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    # --- R. REPARATION WINDOWS ---------------------------------------------------
+    if ($Mode -eq 'Reparation') {
+        Titre 'Reparation de l image Windows (DISM, 10-20 min)'
+        Info 'DISM recupere les fichiers sains via Windows Update : Internet requis.'
+        [void](Invoke-Natif 'DISM RestoreHealth' 'DISM.exe' @('/Online', '/Cleanup-Image', '/RestoreHealth') `
+            -Conseil 'voir C:\Windows\Logs\DISM\dism.log ; sans Internet, DISM ne peut pas reparer')
+        Titre 'Verification des fichiers systeme (SFC, 5-15 min)'
+        # Code SFC peu fiable selon les versions : on le signale, le detail est dans CBS.log.
+        $sortieSfc = Invoke-Natif 'SFC /scannow' 'sfc.exe' @('/scannow') -CodesOk 0, 1 `
+            -Conseil 'detail dans C:\Windows\Logs\CBS\CBS.log'
+        ($sortieSfc -join ' ') -replace "`0", '' -split '\s{2,}' | Where-Object { $_ -match 'Windows|Protection|fichier|file' } |
+            Select-Object -Last 3 | ForEach-Object { Info $_ }
+        Show-Synthese 'Reparation terminee sans erreur.'
+        Info 'REDEMARRE le PC, puis refais : -Nettoyer, redemarrage, -Installer.'
+    }
+
+    }
+    catch {
+        # Erreur fatale : message clair (Invoke-Etape) ou imprevue (avec la ligne en cause).
+        $codeSortie = 1
+        $msg = $_.Exception.Message
+        Write-Host "`nARRET : $msg" -ForegroundColor Red
+        # Un throw "message" du script a pour identifiant le message lui-meme : seule une erreur
+        # venant d'une commande (donc imprevue) merite la ligne en cause.
+        $voulue = ($msg -match ' : echec') -or ($_.FullyQualifiedErrorId -eq $msg)
+        if (-not $voulue -and $_.InvocationInfo -and $_.InvocationInfo.ScriptLineNumber) {
+            Write-Host "  (erreur imprevue ligne $($_.InvocationInfo.ScriptLineNumber) : $($_.InvocationInfo.Line.Trim()))" -ForegroundColor Red
+        }
+    }
+    finally {
+        # Filet de securite : ne jamais laisser le spouleur arrete par le script.
+        if ($script:SpouleurArretParScript) { [void](Start-SpouleurGaranti) }
+        if ($codeSortie -eq 0 -and $script:Alertes.Count) { $codeSortie = 2 }
+        if ($rapport) { Stop-Transcript | Out-Null; Write-Host "`nRapport : $rapport" -ForegroundColor Cyan }
+    }
+    exit $codeSortie
 }
-finally {
-    # Filet de securite : ne jamais laisser le spouleur arrete par le script.
-    if ($script:SpouleurArretParScript) { [void](Start-SpouleurGaranti) }
-    if ($codeSortie -eq 0 -and $script:Alertes.Count) { $codeSortie = 2 }
-    if ($rapport) { Stop-Transcript | Out-Null; Write-Host "`nRapport : $rapport" -ForegroundColor Cyan }
-}
-exit $codeSortie
+
+Invoke-Programme -Mode $PSCmdlet.ParameterSetName
