@@ -1176,7 +1176,8 @@ $ProprietesCles = '^(Direct|Queued|RawOnly|Datatype|PrintJobDataType|PrintProces
 $Volatiles = @{
     File     = '^(JobCount|PrinterStatus|ComputerName)$'
     Wmi      = '^(PrinterStatus|PrinterState|ExtendedPrinterStatus|DetectedErrorState|ExtendedDetectedErrorState|Status|StatusInfo|Availability|JobCountSinceLastReset|TimeOfLastReset|InstallDate|LastErrorCode|ErrorDescription|ErrorCleared|SystemName|Default|ServerName)$'
-    Registre = '(^|\\)(ChangeID|Status|cJobs|TotalBytes|TotalJobs|TotalPages|serverName|shortServerName|uNCName|url)$'
+    # Identifiants generes a la creation de chaque file (differents meme pour une copie exacte) inclus.
+    Registre = '(^|\\)(ChangeID|Status|cJobs|TotalBytes|TotalJobs|TotalPages|serverName|shortServerName|uNCName|url|DeviceInterfaceId|QueueInstanceId|PrintQueueV4DriverDirectory|V4_Config_Cache_ChangeID_Local|V4_Config_ChangeID)$'
 }
 
 # Instantane complet d'une file : cmdlets, WMI, port, pilote, preferences, proprietes

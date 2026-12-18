@@ -179,6 +179,10 @@ jobs:
           $apres = @(Get-ChildItem "$env:DOSSIER_FACTICE\job-*.bin" | Where-Object Length -gt 1000)
           if ($apres.Count -le 0 -or @(Get-ChildItem "$env:DOSSIER_FACTICE\job-*.bin").Count -le $avant) { throw 'Aucun nouveau job recu apres import' }
           Select-String -Path $rapport.FullName -Pattern 'identique a la reference|difference\(s\)' | ForEach-Object Line
+          # Copie fidele : apres import, la file et sa cle de registre doivent etre identiques a la reference.
+          foreach ($partie in 'File \(Get-Printer\)', 'File \(WMI, options spouleur\)', 'Registre File', 'Port', 'Pilote') {
+            if (-not (Select-String -Path $rapport.FullName -Pattern "\[OK\]\s+$partie : identique a la reference" -Quiet)) { throw "Apres import, '$partie' differe de la reference" }
+          }
           exit 0
 
       - name: Rapports et jobs recus
