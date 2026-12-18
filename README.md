@@ -16,7 +16,7 @@ Un guide est un fragment HTML dans `guides/` : `guides/<nom>.html` est publié �
 
 ## Télécharger un script
 
-**→ [rsauget.github.io/depannage](https://rsauget.github.io/depannage/)** : une page par projet, avec la commande à copier dans PowerShell. Elle télécharge la dernière version publiée du script et vérifie son empreinte SHA-256.
+**→ [rsauget.github.io/depannage](https://rsauget.github.io/depannage/)** : une page par projet, avec la commande à copier dans PowerShell. Elle télécharge la dernière version publiée du script et la lance.
 
 Chaque version est aussi conservée dans l'onglet *Releases* (fichier + `SHA256SUMS.txt`), pour revenir à une version précédente ou savoir exactement quel code a tourné (le rapport du script affiche son numéro de version).
 
@@ -32,7 +32,7 @@ Les scripts se téléchargent puis se lancent. Ils ne sont pas prévus pour êtr
 
 ## Ajouter un projet
 
-1. Crée un dossier `<nom-du-projet>/` avec le script, ses tests (`*.Tests.ps1`), un `README.md` (technique) et un `page.html` : la page du site, écrite pour des non-informaticiens. Le générateur y remplit `{{BLOC_COMMANDE}}` (commande à copier, qui vérifie l'empreinte et s'arrête si elle ne correspond pas), `{{VERSION}}`, `{{EMPREINTE}}`, `{{SCRIPT}}`, `{{LIEN_VERSION}}`, `{{LIEN_MODE_EMPLOI}}` et `{{LIEN_SOURCE}}`.
+1. Crée un dossier `<nom-du-projet>/` avec le script, ses tests (`*.Tests.ps1`), un `README.md` (technique) et un `page.html` : la page du site, écrite pour des non-informaticiens. Le générateur y remplit `{{BLOC_COMMANDE}}` (commande à copier : télécharge le script puis le lance), `{{VERSION}}`, `{{SCRIPT}}`, `{{LIEN_VERSION}}`, `{{LIEN_MODE_EMPLOI}}` et `{{LIEN_SOURCE}}`.
 2. Déclare la version dans le script (`$VersionScript = 'x.y.z'`).
 3. Pour publier, augmente `$VersionScript`. Après une CI verte sur `main`, le workflow *Publication* crée la version `<nom-du-projet>-v<x.y.z>` (tag compris) et met à jour le site. Une version déjà publiée n'est jamais republiée.
 

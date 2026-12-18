@@ -6,13 +6,14 @@
 
 ## Télécharger et lancer
 
-Tout est sur **[la page du site](https://rsauget.github.io/depannage/imprimante-hp-8120e/)**, écrite pour des non-informaticiens. Elle donne une commande unique à coller dans PowerShell ouvert en administrateur, qui :
+Tout est sur **[la page du site](https://rsauget.github.io/depannage/imprimante-hp-8120e/)**, écrite pour des non-informaticiens. Dans PowerShell ouvert en administrateur :
 
-1. force TLS 1.2 (Windows PowerShell 5.1) et télécharge le script dans `C:\Depannage` ;
-2. vérifie son empreinte SHA-256 et **s'arrête** si elle ne correspond pas (ou si le téléchargement échoue) ;
-3. débloque le fichier, autorise les scripts pour cette fenêtre seulement (`-Force`, sans question de confirmation) et lance le diagnostic.
+```powershell
+irm https://rsauget.github.io/depannage/imprimante-hp-8120e/Depannage-HP-8120e.ps1 -OutFile $env:TEMP\depannage.ps1
+powershell -ExecutionPolicy Bypass -File $env:TEMP\depannage.ps1
+```
 
-Les versions précédentes sont dans les [Releases](https://github.com/rsauget/depannage/releases).
+Pas de contrôle d'empreinte dans la commande : la référence viendrait du même site que le script, elle ne protégerait de rien. Les versions précédentes (avec leur `SHA256SUMS.txt`) sont dans les [Releases](https://github.com/rsauget/depannage/releases).
 
 ## Faire intervenir quelqu'un à distance (facultatif)
 

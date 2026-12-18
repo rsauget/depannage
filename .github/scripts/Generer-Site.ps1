@@ -24,20 +24,6 @@ $urlDepot = "https://github.com/$Depot"
 # (pas "H" : c'est un alias de Get-History, prioritaire sur une fonction)
 function ConvertTo-HtmlSur([string]$t) { [System.Net.WebUtility]::HtmlEncode($t) }
 
-# Texte pour une chaine PowerShell entre guillemets doubles, en ASCII pur : chaque caractere non ASCII
-# devient $([char]0x....). Le lanceur s'affiche alors correctement quel que soit l'encodage annonce
-# par le serveur (Invoke-RestMethod de PowerShell 5.1 lit en ISO-8859-1 sans charset).
-function ConvertTo-ChainePsAscii([string]$Texte) {
-    $sb = New-Object System.Text.StringBuilder
-    foreach ($c in $Texte.ToCharArray()) {
-        if ([int]$c -lt 128) {
-            if ($c -in '"', '`', '$') { [void]$sb.Append('`') }
-            [void]$sb.Append($c)
-        } else { [void]$sb.Append(('$([char]0x{0:X4})' -f [int]$c)) }
-    }
-    $sb.ToString()
-}
-
 # Titre (premier "# ") et resume (premier paragraphe qui suit) d'un README.
 function Read-Resume([string]$Readme) {
     $lignes = if (Test-Path $Readme) { Get-Content $Readme -Encoding UTF8 } else { @() }
@@ -140,41 +126,18 @@ foreach ($dossier in Get-ChildItem $Site -Directory | Sort-Object Name) {
         LIEN_SOURCE      = "$urlDepot/tree/$tag/$projet"
     }
 
-    # Lanceur heberge a cote du script : toute la logique de securite y vit, la commande affichee reste
-    # courte. Servi en .txt (text/plain; charset=utf-8 sur GitHub Pages) : les .ps1 sont servis en binaire
-    # et Invoke-RestMethod decoderait mal les accents.
-    $lanceur = @"
-# Lanceur du depannage '$projet', version $version.
-# Telecharge le script, verifie son empreinte SHA-256, s'arrete si elle ne correspond pas, puis lance le diagnostic.
-& {
-    `$ErrorActionPreference = 'Stop'
-    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-    Set-Location (New-Item 'C:\Depannage' -ItemType Directory -Force)
-    try { Invoke-WebRequest '$urlScript' -OutFile '$nomScript' -UseBasicParsing }
-    catch { Write-Host "$(ConvertTo-ChainePsAscii 'Téléchargement impossible : vérifiez la connexion Internet.')" -ForegroundColor Red; return }
-    if ((Get-FileHash '.\$nomScript').Hash -ne '$sha') {
-        Write-Host "$(ConvertTo-ChainePsAscii 'Fichier incorrect : ne continuez pas et prévenez la personne qui vous aide.')" -ForegroundColor Red
-        return
-    }
-    Unblock-File '.\$nomScript'
-    Set-ExecutionPolicy -Scope Process Bypass -Force
-    `$ErrorActionPreference = 'Continue'
-    & '.\$nomScript'
-}
-"@
-    if ($lanceur -match '[^\x00-\x7F]') { throw "$projet : le lanceur doit etre en ASCII pur" }
-    Set-Content -Path (Join-Path $dossier.FullName 'lancer.txt') -Value $lanceur -Encoding ascii
-    $urlLanceur = "$urlSite/$projet/lancer.txt"
-    # Tls12 avant irm : Windows PowerShell 5.1 peut sinon refuser la connexion HTTPS a GitHub.
-    $commande = "[Net.ServicePointManager]::SecurityProtocol = 'Tls12'; irm $urlLanceur | iex"
+    # Commande affichee : telecharge le script dans un fichier puis le lance (pas de "irm | iex" : le
+    # script se termine par exit, qui fermerait la fenetre). -ExecutionPolicy Bypass ne vaut que pour ce
+    # lancement. Pas de controle d'empreinte : la reference viendrait du meme site que le fichier.
+    $fichierLocal = '$env:TEMP\depannage.ps1'
+    $commande = "irm $urlScript -OutFile $fichierLocal`npowershell -ExecutionPolicy Bypass -File $fichierLocal"
     $blocCommande = "<div class=""bloc""><button class=""copier"">📋 Copier la commande</button><pre>$(ConvertTo-HtmlSur $commande)</pre></div>"
-    $liens.LIEN_LANCEUR = $urlLanceur
 
     # Page propre au projet (<projet>/page.html, avec emplacements {{...}}), sinon page generique.
     $fichierPage = Join-Path $projet 'page.html'
     if (Test-Path $fichierPage) {
         $corps = Get-Content $fichierPage -Raw -Encoding UTF8
-        $valeurs = @{ BLOC_COMMANDE = $blocCommande; VERSION = (ConvertTo-HtmlSur $version); EMPREINTE = $sha; SCRIPT = (ConvertTo-HtmlSur $nomScript) } + $liens
+        $valeurs = @{ BLOC_COMMANDE = $blocCommande; VERSION = (ConvertTo-HtmlSur $version); SCRIPT = (ConvertTo-HtmlSur $nomScript) } + $liens
         foreach ($cle in $valeurs.Keys) { $corps = $corps.Replace("{{$cle}}", $valeurs[$cle]) }
         $reste = [regex]::Matches($corps, '\{\{[A-Z_]+\}\}') | ForEach-Object Value
         if ($reste) { throw "$projet/page.html : emplacement(s) inconnu(s) $($reste -join ', ')" }
