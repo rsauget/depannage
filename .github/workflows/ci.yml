@@ -241,6 +241,9 @@ jobs:
         # Deux facons d'executer la commande : d'un bloc (coller avec Ctrl+V) et ligne par ligne
         # sur l'entree standard (proche d'un collage par clic droit dans la console).
         run: |
+          # GitHub lance les etapes avec ErrorActionPreference=Stop : la sortie d'erreur du PowerShell enfant
+          # (message attendu du telechargement rate) deviendrait une exception qui interromprait le test.
+          $ErrorActionPreference = 'Continue'
           $cmd = (Get-Content (Join-Path $env:RUNNER_TEMP 'commande.txt') -Raw).Replace('127.0.0.1:8123', '127.0.0.1:8199')
           foreach ($facon in 'bloc', 'ligne par ligne') {
             Set-Content "$env:TEMP\depannage.ps1" "Write-Host 'ANCIEN SCRIPT EXECUTE'"
@@ -248,7 +251,7 @@ jobs:
                       else { $cmd | powershell -NoProfile -NonInteractive -Command - 2>&1 | Out-String }
             "--- $facon ---"; $sortie
             if ($sortie -match 'ANCIEN SCRIPT EXECUTE') { throw "($facon) l'ancien script a ete lance malgre l'echec du telechargement" }
-            if ($sortie -notmatch '8199') { throw "($facon) l'erreur de telechargement n'apparait pas" }
+            if ($sortie -notmatch 'Unable to connect|Impossible de se connecter') { throw "($facon) l'erreur de telechargement n'apparait pas" }
           }
           exit 0
 
