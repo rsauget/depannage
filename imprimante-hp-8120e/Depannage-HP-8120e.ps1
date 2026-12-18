@@ -243,6 +243,17 @@ function Compare-Empreintes {
     }
 }
 
+# Fichiers d'un dossier, en chemins relatifs. Directory.GetFiles prefixe chaque resultat par la
+# chaine passee en argument : le calcul reste juste meme si le dossier est designe par un nom
+# court 8.3 (C:\Users\RUNNER~1\...) alors que Get-ChildItem renverrait le nom long.
+function Get-FichiersRelatifs {
+    param([string]$Racine)
+    $base = $Racine.TrimEnd('\', '/')
+    foreach ($f in [IO.Directory]::GetFiles($base, '*', [IO.SearchOption]::AllDirectories)) {
+        $f.Substring($base.Length + 1)
+    }
+}
+
 # Verifie un paquet exporte : chaque fichier liste doit exister avec le bon SHA-256.
 function Test-IntegritePaquet {
     param([string]$Racine, [object[]]$Fichiers)
@@ -1659,8 +1670,8 @@ if ($PSCmdlet.ParameterSetName -eq 'Export') {
         }
 
         $paquet = @(Invoke-Etape 'Empreintes du paquet' {
-            Get-ChildItem $travail -Recurse -File | ForEach-Object {
-                [pscustomobject]@{ Chemin = $_.FullName.Substring($travail.Length + 1); Sha256 = (Get-FileHash $_.FullName -Algorithm SHA256).Hash }
+            Get-FichiersRelatifs $travail | ForEach-Object {
+                [pscustomobject]@{ Chemin = $_; Sha256 = (Get-FileHash -LiteralPath (Join-Path $travail $_) -Algorithm SHA256).Hash }
             }
         } -Fatal)
         if (-not $integre -and -not @($paquet | Where-Object { $_.Chemin -match '\.inf$' })) { throw 'Le package exporte ne contient aucun fichier INF.' }
@@ -1907,7 +1918,10 @@ catch {
     $codeSortie = 1
     $msg = $_.Exception.Message
     Write-Host "`nARRET : $msg" -ForegroundColor Red
-    if ($msg -notmatch ' : echec' -and $_.InvocationInfo -and $_.InvocationInfo.ScriptLineNumber) {
+    # Un throw "message" du script a pour identifiant le message lui-meme : seule une erreur
+    # venant d'une commande (donc imprevue) merite la ligne en cause.
+    $voulue = ($msg -match ' : echec') -or ($_.FullyQualifiedErrorId -eq $msg)
+    if (-not $voulue -and $_.InvocationInfo -and $_.InvocationInfo.ScriptLineNumber) {
         Write-Host "  (erreur imprevue ligne $($_.InvocationInfo.ScriptLineNumber) : $($_.InvocationInfo.Line.Trim()))" -ForegroundColor Red
     }
 }

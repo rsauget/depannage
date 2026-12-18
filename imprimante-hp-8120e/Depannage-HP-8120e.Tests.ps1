@@ -16,7 +16,7 @@ BeforeAll {
               'Get-Val', 'Get-Noms', 'ConvertTo-ValeurTexte', 'ConvertTo-Instantane', 'Compare-Instantanes',
               'ConvertFrom-EtatProduitSecurite', 'Find-EditeursSecurite', 'Test-ConcerneImpression', 'Test-PortCouvert', 'Get-RaisonRegleBloquante',
               'Test-NomHoteValide', 'Get-NomPort',
-              'New-RequeteMdns', 'Read-NomDns', 'ConvertFrom-ReponseMdns', 'ConvertTo-ImprimantesMdns', 'New-SondeWsd', 'ConvertFrom-ReponseWsd', 'Get-PackagesMagasin', 'Get-ListeFichiersPilote'
+              'New-RequeteMdns', 'Read-NomDns', 'ConvertFrom-ReponseMdns', 'ConvertTo-ImprimantesMdns', 'New-SondeWsd', 'ConvertFrom-ReponseWsd', 'Get-PackagesMagasin', 'Get-ListeFichiersPilote', 'Get-FichiersRelatifs'
     $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $pures -contains $n.Name }, $true) |
         ForEach-Object { . ([scriptblock]::Create($_.Extent.Text)) }
     # Table des editeurs (variable de script utilisee par Find-EditeursSecurite)
@@ -473,5 +473,23 @@ Describe 'Get-ListeFichiersPilote' {
         Set-StrictMode -Version 2
         @(Get-ListeFichiersPilote ([pscustomobject]@{ Name = 'X' })).Count | Should -Be 0
         @(Get-ListeFichiersPilote $null).Count | Should -Be 0
+    }
+}
+
+Describe 'Get-FichiersRelatifs' {
+    BeforeAll {
+        $r = Join-Path ([IO.Path]::GetTempPath()) "tests-relatifs-$PID"
+        New-Item -ItemType Directory -Path (Join-Path $r 'registre'), (Join-Path $r 'pilote/Amd64') -Force | Out-Null
+        'a' | Set-Content (Join-Path $r 'reference.json'); 'b' | Set-Content (Join-Path $r 'registre/file.reg'); 'c' | Set-Content (Join-Path $r 'pilote/Amd64/x.dll')
+    }
+    AfterAll { Remove-Item $r -Recurse -Force }
+    It 'chemins relatifs exacts, sous-dossiers compris' {
+        $sep = [IO.Path]::DirectorySeparatorChar
+        $f = @(Get-FichiersRelatifs $r | Sort-Object)
+        $f | Should -Be @("pilote${sep}Amd64${sep}x.dll", "reference.json", "registre${sep}file.reg")
+    }
+    It 'racine avec separateur final' { @(Get-FichiersRelatifs ($r + [IO.Path]::DirectorySeparatorChar)).Count | Should -Be 3 }
+    It 'chaque chemin relatif reconstruit le fichier' {
+        Get-FichiersRelatifs $r | ForEach-Object { Test-Path (Join-Path $r $_) | Should -BeTrue }
     }
 }
