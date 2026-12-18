@@ -6,23 +6,19 @@
 
 ## Télécharger
 
-Dans PowerShell **ouvert en administrateur** (clic droit sur le menu Démarrer > Terminal (administrateur) ou Windows PowerShell (administrateur)) :
+**→ [rsauget.github.io/depannage/imprimante-hp-8120e](https://rsauget.github.io/depannage/imprimante-hp-8120e/)** : la commande à copier, avec l'empreinte de la dernière version.
+
+En résumé, dans PowerShell **ouvert en administrateur** (clic droit sur le menu Démarrer > Terminal (administrateur)) :
 
 ```powershell
-$version = 'imprimante-hp-8120e-v1.0.0'
-$base = "https://github.com/rsauget/depannage/releases/download/$version"
 New-Item -ItemType Directory C:\Depannage -Force | Set-Location
-Invoke-WebRequest "$base/Depannage-HP-8120e.ps1" -OutFile Depannage-HP-8120e.ps1 -UseBasicParsing
-Invoke-WebRequest "$base/SHA256SUMS.txt" -OutFile SHA256SUMS.txt -UseBasicParsing
-
-# Verification de l'empreinte (doit afficher True)
-(Get-FileHash .\Depannage-HP-8120e.ps1).Hash -eq ((Get-Content .\SHA256SUMS.txt) -split '\s+')[0]
-
+Invoke-WebRequest https://rsauget.github.io/depannage/imprimante-hp-8120e/Depannage-HP-8120e.ps1 -OutFile Depannage-HP-8120e.ps1 -UseBasicParsing
+(Get-FileHash .\Depannage-HP-8120e.ps1).Hash -eq '<empreinte affichée sur la page>'   # doit afficher True
 Unblock-File .\Depannage-HP-8120e.ps1
 Set-ExecutionPolicy -Scope Process Bypass
 ```
 
-Prends la dernière version listée dans les [Releases](https://github.com/rsauget/depannage/releases).
+Les versions précédentes sont dans les [Releases](https://github.com/rsauget/depannage/releases).
 
 ## Utiliser
 

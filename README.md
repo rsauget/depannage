@@ -8,7 +8,9 @@ Scripts de dépannage, un dossier par problème. Chaque dossier contient le scri
 
 ## Télécharger un script
 
-Chaque projet est publié en **versions numérotées** (onglet *Releases*), avec les empreintes SHA-256 des fichiers. Utilise une version publiée plutôt que la branche `main`, qui peut être en cours de modification. Les commandes exactes sont dans le README de chaque projet.
+**→ [rsauget.github.io/depannage](https://rsauget.github.io/depannage/)** : une page par projet, avec la commande à copier dans PowerShell. Elle télécharge la dernière version publiée du script et vérifie son empreinte SHA-256.
+
+Chaque version est aussi conservée dans l'onglet *Releases* (fichier + `SHA256SUMS.txt`), pour revenir à une version précédente ou savoir exactement quel code a tourné (le rapport du script affiche son numéro de version).
 
 Les scripts se téléchargent puis se lancent. Ils ne sont pas prévus pour être exécutés directement depuis Internet (`irm … | iex`) : tu dois pouvoir relire ce qui va tourner, et garder le rapport produit.
 
@@ -24,7 +26,13 @@ Les scripts se téléchargent puis se lancent. Ils ne sont pas prévus pour êtr
 
 1. Crée un dossier `<nom-du-projet>/` avec le script, ses tests (`*.Tests.ps1`) et un `README.md`.
 2. Déclare la version dans le script (`$VersionScript = 'x.y.z'`).
-3. Publie avec un tag `<nom-du-projet>-v<x.y.z>` : la version GitHub est créée automatiquement, et refusée si le tag ne correspond pas à `$VersionScript`.
+3. Pour publier, augmente `$VersionScript`. Après une CI verte sur `main`, le workflow *Publication* crée la version `<nom-du-projet>-v<x.y.z>` (tag compris) et met à jour le site. Une version déjà publiée n'est jamais republiée.
+
+## Publication
+
+- **Versions** : créées par le workflow *Publication* quand `$VersionScript` change, après une CI verte. Personne n'a de tag à pousser.
+- **Site** : régénéré à chaque publication. Chaque page de projet pointe vers la dernière version *de ce projet*. Le lien GitHub « dernière version » vaut pour tout le dépôt, donc il serait ambigu avec plusieurs projets.
+- **Prérequis unique** : *Settings > Pages > Source* = **GitHub Actions**.
 
 ## Licence
 

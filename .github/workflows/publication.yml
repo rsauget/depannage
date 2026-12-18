@@ -1,0 +1,96 @@
+name: Publication
+
+# Publie automatiquement, apres une CI verte sur main :
+#  1. une version GitHub par projet dont $VersionScript n'est pas encore publiee
+#     (tag <projet>-v<version> cree par le workflow : personne n'a de tag a pousser) ;
+#  2. le site GitHub Pages, une page par projet pointant vers SA derniere version.
+# Prerequis unique : Settings > Pages > Source = "GitHub Actions".
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: publication
+  cancel-in-progress: false
+
+jobs:
+  versions:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SHA }}
+
+      - name: Versions a publier
+        shell: bash
+        run: |
+          set -euo pipefail
+          for script in */*.ps1; do
+            case "$script" in *.Tests.ps1) continue ;; esac
+            version=$(grep -oP "^\\\$VersionScript = '\K[0-9]+\.[0-9]+\.[0-9]+(?=')" "$script" || true)
+            [ -n "$version" ] || continue
+            projet=$(dirname "$script")
+            tag="$projet-v$version"
+            if gh release view "$tag" >/dev/null 2>&1; then
+              echo "$tag deja publiee"
+              continue
+            fi
+            dist="dist/$projet"
+            mkdir -p "$dist"
+            cp "$script" "$dist/"
+            (cd "$dist" && sha256sum *.ps1 > SHA256SUMS.txt)
+            gh release create "$tag" "$dist"/* --target "$SHA" --title "$projet $version" \
+              --notes "Publication automatique apres CI verte (commit $SHA). Mode d'emploi : https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/$projet/"
+            echo "::notice::$tag publiee"
+          done
+
+  pages:
+    needs: versions
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploiement.outputs.page_url }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SHA }}
+
+      - name: Derniere version de chaque projet
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p site
+          tags=$(gh release list --limit 200 --json tagName --jq '.[].tagName')
+          for projet in $(ls -d */ | tr -d '/'); do
+            dernier=$(printf '%s\n' $tags | grep -E "^${projet}-v[0-9]+\.[0-9]+\.[0-9]+$" | sort -V | tail -n1 || true)
+            [ -n "$dernier" ] || continue
+            mkdir -p "site/$projet"
+            gh release download "$dernier" --dir "site/$projet"
+            echo "$dernier" > "site/$projet/TAG"
+          done
+
+      - name: Generation du site
+        shell: pwsh
+        run: ./.github/scripts/Generer-Site.ps1 -Site site -Depot $env:GITHUB_REPOSITORY
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deploiement
+        uses: actions/deploy-pages@v4
