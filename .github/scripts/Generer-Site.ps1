@@ -24,6 +24,20 @@ $urlDepot = "https://github.com/$Depot"
 # (pas "H" : c'est un alias de Get-History, prioritaire sur une fonction)
 function ConvertTo-HtmlSur([string]$t) { [System.Net.WebUtility]::HtmlEncode($t) }
 
+# Texte pour une chaine PowerShell entre guillemets doubles, en ASCII pur : chaque caractere non ASCII
+# devient $([char]0x....). Le lanceur s'affiche alors correctement quel que soit l'encodage annonce
+# par le serveur (Invoke-RestMethod de PowerShell 5.1 lit en ISO-8859-1 sans charset).
+function ConvertTo-ChainePsAscii([string]$Texte) {
+    $sb = New-Object System.Text.StringBuilder
+    foreach ($c in $Texte.ToCharArray()) {
+        if ([int]$c -lt 128) {
+            if ($c -in '"', '`', '$') { [void]$sb.Append('`') }
+            [void]$sb.Append($c)
+        } else { [void]$sb.Append(('$([char]0x{0:X4})' -f [int]$c)) }
+    }
+    $sb.ToString()
+}
+
 # Titre (premier "# ") et resume (premier paragraphe qui suit) d'un README.
 function Read-Resume([string]$Readme) {
     $lignes = if (Test-Path $Readme) { Get-Content $Readme -Encoding UTF8 } else { @() }
@@ -137,9 +151,9 @@ foreach ($dossier in Get-ChildItem $Site -Directory | Sort-Object Name) {
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     Set-Location (New-Item 'C:\Depannage' -ItemType Directory -Force)
     try { Invoke-WebRequest '$urlScript' -OutFile '$nomScript' -UseBasicParsing }
-    catch { Write-Host 'Téléchargement impossible : vérifiez la connexion Internet.' -ForegroundColor Red; return }
+    catch { Write-Host "$(ConvertTo-ChainePsAscii 'Téléchargement impossible : vérifiez la connexion Internet.')" -ForegroundColor Red; return }
     if ((Get-FileHash '.\$nomScript').Hash -ne '$sha') {
-        Write-Host 'Fichier incorrect : ne continuez pas et prévenez la personne qui vous aide.' -ForegroundColor Red
+        Write-Host "$(ConvertTo-ChainePsAscii 'Fichier incorrect : ne continuez pas et prévenez la personne qui vous aide.')" -ForegroundColor Red
         return
     }
     Unblock-File '.\$nomScript'
@@ -148,7 +162,8 @@ foreach ($dossier in Get-ChildItem $Site -Directory | Sort-Object Name) {
     & '.\$nomScript'
 }
 "@
-    Set-Content -Path (Join-Path $dossier.FullName 'lancer.txt') -Value $lanceur -Encoding UTF8
+    if ($lanceur -match '[^\x00-\x7F]') { throw "$projet : le lanceur doit etre en ASCII pur" }
+    Set-Content -Path (Join-Path $dossier.FullName 'lancer.txt') -Value $lanceur -Encoding ascii
     $urlLanceur = "$urlSite/$projet/lancer.txt"
     # Tls12 avant irm : Windows PowerShell 5.1 peut sinon refuser la connexion HTTPS a GitHub.
     $commande = "[Net.ServicePointManager]::SecurityProtocol = 'Tls12'; irm $urlLanceur | iex"

@@ -240,4 +240,7 @@ jobs:
           $sortie = powershell -NoProfile -NonInteractive -Command $cmd 2>&1 | Out-String
           $sortie
           if ($sortie -notmatch 'Fichier incorrect') { throw 'Fichier altere non detecte' }
+          # Le serveur de test n'annonce pas d'encodage (cas le plus defavorable) : les accents doivent survivre.
+          # (motif en ASCII : \u00e9 = e accent aigu, interprete par le moteur d'expressions regulieres .NET)
+          if ($sortie -notmatch 'pr\u00e9venez') { throw 'Accents du message mal affiches' }
           if ($sortie -match 'mode Diagnostic') { throw 'Le script altere a ete execute' }
