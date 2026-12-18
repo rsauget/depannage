@@ -194,3 +194,50 @@ jobs:
             ~/Desktop/depannage-imprimante-*.txt
             C:\imprimante-factice\job-*.bin
           if-no-files-found: warn
+
+  commande-du-site:
+    # Execute, sous Windows PowerShell 5.1, la commande EXACTE affichee sur la page du site
+    # (site genere puis servi localement) : fichier correct -> le diagnostic demarre ;
+    # fichier altere -> arret avec "Fichier incorrect", sans rien executer.
+    name: Commande du site (Windows PowerShell 5.1)
+    runs-on: windows-latest
+    needs: analyse-et-tests
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Generation du site de test
+        shell: pwsh
+        run: |
+          $site = Join-Path $env:RUNNER_TEMP 'site'
+          New-Item -ItemType Directory "$site/imprimante-hp-8120e" -Force | Out-Null
+          Copy-Item imprimante-hp-8120e/Depannage-HP-8120e.ps1 "$site/imprimante-hp-8120e/"
+          $h = (Get-FileHash "$site/imprimante-hp-8120e/Depannage-HP-8120e.ps1").Hash.ToLower()
+          "$h  Depannage-HP-8120e.ps1" | Set-Content "$site/imprimante-hp-8120e/SHA256SUMS.txt"
+          'imprimante-hp-8120e-v0.0.0' | Set-Content "$site/imprimante-hp-8120e/TAG"
+          ./.github/scripts/Generer-Site.ps1 -Site $site -Depot $env:GITHUB_REPOSITORY -UrlSite 'http://127.0.0.1:8123'
+          $html = Get-Content "$site/imprimante-hp-8120e/index.html" -Raw
+          $cmd = [System.Net.WebUtility]::HtmlDecode([regex]::Match($html, '<pre>(.*?)</pre>', 'Singleline').Groups[1].Value)
+          "Commande affichee : $cmd"
+          $cmd | Set-Content (Join-Path $env:RUNNER_TEMP 'commande.txt') -Encoding UTF8
+          Start-Process python -ArgumentList '-m', 'http.server', '8123', '--directory', $site -WindowStyle Hidden
+          Start-Sleep -Seconds 3
+
+      - name: Fichier correct - le diagnostic demarre
+        run: |
+          $cmd = Get-Content (Join-Path $env:RUNNER_TEMP 'commande.txt') -Raw
+          $sortie = powershell -NoProfile -NonInteractive -Command $cmd 2>&1 | Out-String
+          $sortie.Substring(0, [Math]::Min(1500, $sortie.Length))
+          if ($sortie -notmatch 'Depannage-HP-8120e v[0-9.]+ - mode Diagnostic') { throw 'Le diagnostic n a pas demarre' }
+          if (-not (Test-Path C:\Depannage\Depannage-HP-8120e.ps1)) { throw 'Script non telecharge dans C:\Depannage' }
+
+      - name: Fichier altere - arret sans execution
+        run: |
+          Add-Content (Join-Path $env:RUNNER_TEMP 'site\imprimante-hp-8120e\Depannage-HP-8120e.ps1') '# altere'
+          $cmd = Get-Content (Join-Path $env:RUNNER_TEMP 'commande.txt') -Raw
+          $sortie = powershell -NoProfile -NonInteractive -Command $cmd 2>&1 | Out-String
+          $sortie
+          if ($sortie -notmatch 'Fichier incorrect') { throw 'Fichier altere non detecte' }
+          if ($sortie -match 'mode Diagnostic') { throw 'Le script altere a ete execute' }

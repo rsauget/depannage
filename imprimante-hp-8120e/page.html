@@ -21,7 +21,7 @@
 
 <h2>Étape 2 — Copier et coller la commande</h2>
 <ol>
-  <li>Cliquez sur le bouton vert <strong>Copier la commande</strong> ci-dessous. Inutile de lire le texte qui s’affiche en dessous.</li>
+  <li>Cliquez sur le bouton vert <strong>Copier la commande</strong> ci-dessous.</li>
   <li>Cliquez dans la fenêtre bleue ou noire, puis appuyez sur <kbd>Ctrl</kbd> + <kbd>V</kbd> (ou faites un clic droit) pour coller.</li>
   <li>Appuyez sur <kbd>Entrée</kbd>.</li>
 </ol>
@@ -54,6 +54,6 @@
 
 <details>
   <summary>Détails techniques (pour la personne qui aide)</summary>
-  <p>Script <code>{{SCRIPT}}</code>, version {{VERSION}}. La commande télécharge le script, vérifie son empreinte SHA-256 (<code class="empreinte">{{EMPREINTE}}</code>), s’arrête si elle ne correspond pas, puis lance le diagnostic. Le diagnostic active le journal PrintService, active l’audit des connexions bloquées le temps de la page de test (puis le restaure), et écrit son rapport sur le Bureau.</p>
+  <p>Script <code>{{SCRIPT}}</code>, version {{VERSION}}. La commande force TLS 1.2 (Windows PowerShell 5.1) puis exécute le <a href="{{LIEN_LANCEUR}}">lanceur</a>, qui télécharge le script dans <code>C:\Depannage</code>, vérifie son empreinte SHA-256 (<code class="empreinte">{{EMPREINTE}}</code>), s’arrête si elle ne correspond pas, puis lance le diagnostic. Le diagnostic active le journal PrintService, active l’audit des connexions bloquées le temps de la page de test (puis le restaure), et écrit son rapport sur le Bureau.</p>
   <p>Autres modes (nettoyage, réinstallation, export/import d’une configuration de référence, réparation de Windows) : <a href="{{LIEN_MODE_EMPLOI}}">mode d’emploi complet</a> · <a href="{{LIEN_VERSION}}">fichiers de cette version</a> · <a href="{{LIEN_SOURCE}}">code source</a>.</p>
 </details>

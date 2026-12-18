@@ -11,13 +11,14 @@
 param(
     [Parameter(Mandatory)][string]$Site,
     [Parameter(Mandatory)][string]$Depot,  # proprietaire/nom
-    [string]$Guides = 'guides'             # fragments HTML des guides transverses (<nom>.html -> /<nom>/)
+    [string]$Guides = 'guides',            # fragments HTML des guides transverses (<nom>.html -> /<nom>/)
+    [string]$UrlSite                       # adresse publique du site (par defaut https://<proprietaire>.github.io/<depot>) ; la CI la remplace par un serveur local
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2
 
 $proprietaire, $nomDepot = $Depot -split '/', 2
-$urlSite = "https://$proprietaire.github.io/$nomDepot"
+$urlSite = if ($UrlSite) { $UrlSite.TrimEnd('/') } else { "https://$proprietaire.github.io/$nomDepot" }
 $urlDepot = "https://github.com/$Depot"
 
 # (pas "H" : c'est un alias de Get-History, prioritaire sur une fonction)
@@ -58,7 +59,7 @@ a { color: var(--accent); }
 pre { background: var(--code); border: 1px solid var(--bord); border-radius: 8px; padding: 1rem; overflow-x: auto; font: 13.5px/1.5 ui-monospace, "Cascadia Code", Consolas, monospace; }
 button.copier { display: block; width: 100%; margin: .8rem 0 .5rem; padding: .9rem 1rem; border: 0; border-radius: 10px; background: var(--accent); color: #fff; font: 600 1.05rem/1.2 system-ui, -apple-system, "Segoe UI", sans-serif; cursor: pointer; }
 button.copier.copie { background: #2f855a; }
-.bloc pre { white-space: pre-wrap; word-break: break-all; font-size: 11.5px; color: var(--doux); margin-top: 0; }
+.bloc pre { white-space: pre-wrap; word-break: break-all; margin-top: 0; }
 code { font-family: ui-monospace, Consolas, monospace; font-size: .9em; background: var(--code); padding: .1rem .3rem; border-radius: 4px; }
 .empreinte { word-break: break-all; }
 details { margin: 2.5rem 0 0; border-top: 1px solid var(--bord); padding-top: 1rem; }
@@ -125,15 +126,34 @@ foreach ($dossier in Get-ChildItem $Site -Directory | Sort-Object Name) {
         LIEN_SOURCE      = "$urlDepot/tree/$tag/$projet"
     }
 
-    # Commande en un seul bloc, pour un copier-coller sans risque : TLS 1.2 force (Windows PowerShell 5.1),
-    # arret net si le telechargement echoue ou si l'empreinte ne correspond pas, -Force pour eviter la
-    # question de confirmation de Set-ExecutionPolicy, puis lancement du diagnostic.
-    $commande = "& { `$ErrorActionPreference = 'Stop'; [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; " +
-                "Set-Location (New-Item C:\Depannage -ItemType Directory -Force); " +
-                "try { Invoke-WebRequest '$urlScript' -OutFile '$nomScript' -UseBasicParsing } catch { Write-Host 'Téléchargement impossible : vérifiez la connexion Internet.' -ForegroundColor Red; return }; " +
-                "if ((Get-FileHash .\$nomScript).Hash -ne '$sha') { Write-Host 'Fichier incorrect : ne continuez pas et prévenez la personne qui vous aide.' -ForegroundColor Red; return }; " +
-                "Unblock-File .\$nomScript; Set-ExecutionPolicy -Scope Process Bypass -Force; `$ErrorActionPreference = 'Continue'; .\$nomScript }"
+    # Lanceur heberge a cote du script : toute la logique de securite y vit, la commande affichee reste
+    # courte. Servi en .txt (text/plain; charset=utf-8 sur GitHub Pages) : les .ps1 sont servis en binaire
+    # et Invoke-RestMethod decoderait mal les accents.
+    $lanceur = @"
+# Lanceur du depannage '$projet', version $version.
+# Telecharge le script, verifie son empreinte SHA-256, s'arrete si elle ne correspond pas, puis lance le diagnostic.
+& {
+    `$ErrorActionPreference = 'Stop'
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    Set-Location (New-Item 'C:\Depannage' -ItemType Directory -Force)
+    try { Invoke-WebRequest '$urlScript' -OutFile '$nomScript' -UseBasicParsing }
+    catch { Write-Host 'Téléchargement impossible : vérifiez la connexion Internet.' -ForegroundColor Red; return }
+    if ((Get-FileHash '.\$nomScript').Hash -ne '$sha') {
+        Write-Host 'Fichier incorrect : ne continuez pas et prévenez la personne qui vous aide.' -ForegroundColor Red
+        return
+    }
+    Unblock-File '.\$nomScript'
+    Set-ExecutionPolicy -Scope Process Bypass -Force
+    `$ErrorActionPreference = 'Continue'
+    & '.\$nomScript'
+}
+"@
+    Set-Content -Path (Join-Path $dossier.FullName 'lancer.txt') -Value $lanceur -Encoding UTF8
+    $urlLanceur = "$urlSite/$projet/lancer.txt"
+    # Tls12 avant irm : Windows PowerShell 5.1 peut sinon refuser la connexion HTTPS a GitHub.
+    $commande = "[Net.ServicePointManager]::SecurityProtocol = 'Tls12'; irm $urlLanceur | iex"
     $blocCommande = "<div class=""bloc""><button class=""copier"">📋 Copier la commande</button><pre>$(ConvertTo-HtmlSur $commande)</pre></div>"
+    $liens.LIEN_LANCEUR = $urlLanceur
 
     # Page propre au projet (<projet>/page.html, avec emplacements {{...}}), sinon page generique.
     $fichierPage = Join-Path $projet 'page.html'
