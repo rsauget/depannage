@@ -1,0 +1,47 @@
+<h1>Ouvrir PowerShell en administrateur</h1>
+<p>Certaines réparations demandent de taper des commandes dans une fenêtre spéciale de Windows, appelée PowerShell, avec les droits d’administrateur (le droit de modifier les réglages du PC). Ce guide montre comment l’ouvrir, sous Windows 10 comme sous Windows 11.</p>
+
+<div class="encadre">
+  <p><strong>Avant de commencer</strong> : il faut que votre compte Windows soit administrateur, ou connaître le mot de passe administrateur du PC. Si ce n’est pas le cas, demandez à la personne qui gère ce PC.</p>
+</div>
+
+<h2>Méthode 1 — Par un clic droit sur Démarrer (la plus rapide)</h2>
+<ol>
+  <li>Faites un <strong>clic droit</strong> sur le bouton <strong>Démarrer</strong> : le logo Windows, en bas de l’écran (à gauche, ou au centre de la barre sous Windows 11). Vous pouvez aussi appuyer en même temps sur la touche <kbd>⊞ Windows</kbd> et la touche <kbd>X</kbd>.</li>
+  <li>Dans le menu qui s’ouvre, cliquez sur la ligne qui se termine par <strong>(admin)</strong> ou <strong>(administrateur)</strong> :
+    <ul>
+      <li>sous <strong>Windows 11</strong> : <strong>Terminal (admin)</strong> ;</li>
+      <li>sous <strong>Windows 10</strong> : <strong>Windows PowerShell (admin)</strong>.</li>
+    </ul>
+    Si vous ne voyez que <strong>Invite de commandes (admin)</strong>, passez à la méthode 2.
+  </li>
+  <li>Windows demande : « Voulez-vous autoriser cette application à apporter des modifications à votre appareil ? ». Cliquez sur <strong>Oui</strong>. Si un mot de passe est demandé, saisissez celui de l’administrateur du PC.</li>
+</ol>
+
+<h2>Méthode 2 — Par la recherche (marche partout)</h2>
+<ol>
+  <li>Cliquez sur le bouton <strong>Démarrer</strong>, puis tapez au clavier : <code>powershell</code></li>
+  <li>Dans les résultats, <strong>Windows PowerShell</strong> apparaît. Faites un <strong>clic droit</strong> dessus, puis cliquez sur <strong>Exécuter en tant qu’administrateur</strong>. Sous Windows 11, cette option est aussi proposée directement à droite des résultats.</li>
+  <li>Windows demande l’autorisation : cliquez sur <strong>Oui</strong>.</li>
+</ol>
+
+<h2>Vérifier que c’est la bonne fenêtre</h2>
+<p>Une fenêtre bleue ou noire s’ouvre, avec du texte. Regardez <strong>son titre</strong>, tout en haut de la fenêtre : il doit commencer par <strong>Administrateur</strong>, par exemple « Administrateur : Windows PowerShell ».</p>
+<p>Le texte se termine par une ligne de ce genre, après laquelle vous pouvez taper ou coller une commande :</p>
+<pre>PS C:\Windows\system32&gt;</pre>
+
+<h2>Si quelque chose ne va pas</h2>
+<dl>
+  <dt>Le titre ne commence pas par « Administrateur »</dt>
+  <dd>La fenêtre n’a pas les droits nécessaires. Fermez-la et recommencez en choisissant bien l’option <strong>(admin)</strong> ou <strong>Exécuter en tant qu’administrateur</strong>.</dd>
+  <dt>La ligne commence par <code>C:\</code> sans « PS » devant</dt>
+  <dd>C’est l’ancienne « invite de commandes », pas PowerShell. Tapez <code>powershell</code> puis appuyez sur <kbd>Entrée</kbd> : la ligne commence alors par « PS ». Vous gardez les droits d’administrateur.</dd>
+  <dt>Windows demande un mot de passe que vous ne connaissez pas</dt>
+  <dd>Votre compte n’est pas administrateur. Demandez à la personne qui gère ce PC, ou laissez quelqu’un <a href="../anydesk/">prendre la main à distance</a> : il pourra saisir le mot de passe sans que vous le voyiez.</dd>
+  <dt>Rien ne se passe après le clic</dt>
+  <dd>La fenêtre de demande d’autorisation est peut-être cachée derrière une autre : regardez la barre des tâches, en bas de l’écran, et cliquez sur l’icône qui clignote.</dd>
+</dl>
+
+<h2>Coller une commande</h2>
+<p>Copiez la commande (par exemple avec le bouton <strong>Copier</strong> d’une page de ce site), cliquez dans la fenêtre PowerShell, puis appuyez sur <kbd>Ctrl</kbd> + <kbd>V</kbd> (ou faites un clic droit). Appuyez ensuite sur <kbd>Entrée</kbd>.</p>
+<p>Quand vous avez terminé, fermez la fenêtre avec la croix en haut à droite.</p>

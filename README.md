@@ -10,6 +10,7 @@ Scripts de dépannage, un dossier par problème. Chaque dossier contient le scri
 
 | Guide | Pour quoi faire |
 |---|---|
+| [Ouvrir PowerShell en administrateur](https://rsauget.github.io/depannage/powershell-admin/) ([source](guides/powershell-admin.html)) | Ouvrir la fenêtre de commandes avec les droits d'administrateur, sous Windows 10 et 11 (deux méthodes, vérification, problèmes fréquents) |
 | [Laisser quelqu'un prendre la main à distance](https://rsauget.github.io/depannage/anydesk/) ([source](guides/anydesk.html)) | Faire intervenir quelqu'un à distance sur un PC Windows (AnyDesk), depuis un Mac ou un PC, y compris sur les fenêtres administrateur |
 
 Un guide est un fragment HTML dans `guides/` : `guides/<nom>.html` est publié à l'adresse `/<nom>/` du site. Le site s'adresse à des personnes qui ne maîtrisent pas l'informatique : vouvoiement, étapes numérotées, aucun terme technique sans explication, détails techniques repliés.

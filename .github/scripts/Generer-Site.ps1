@@ -157,7 +157,7 @@ foreach ($dossier in Get-ChildItem $Site -Directory | Sort-Object Name) {
 <h1>$(ConvertTo-HtmlSur $info.Titre)</h1>
 <p>$(ConvertTo-HtmlSur $info.Resume)</p>
 <h2>Lancer</h2>
-<p>Dans PowerShell <strong>ouvert en administrateur</strong>, collez cette commande puis appuyez sur Entrée :</p>
+<p>Dans PowerShell <strong>ouvert en administrateur</strong> (<a href="../powershell-admin/">comment faire</a>), collez cette commande puis appuyez sur Entrée :</p>
 $blocCommande
 <p class="doux">Version $(ConvertTo-HtmlSur $version) · <a href="$($liens.LIEN_MODE_EMPLOI)">mode d’emploi complet</a></p>
 "@
