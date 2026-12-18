@@ -772,7 +772,7 @@ function Get-PilotesCibles([switch]$Fatal) {
 }
 
 function Get-PackagesMagasin([object[]]$Pilotes, [switch]$Fatal) {
-    $infs = @($Pilotes | Where-Object { $_.InfPath } | ForEach-Object { Split-Path $_.InfPath -Leaf } | Sort-Object -Unique)
+    $infs = @($Pilotes | Where-Object { $_ -and $_.InfPath } | ForEach-Object { Split-Path $_.InfPath -Leaf } | Sort-Object -Unique)
     if (-not $infs) { return @() }
     @(Invoke-Etape 'Lecture du magasin de pilotes (DISM)' {
         @(Get-WindowsDriver -Online | Where-Object { $_.ClassName -eq 'Printer' -and $infs -contains (Split-Path $_.OriginalFileName -Leaf) })
@@ -1286,7 +1286,7 @@ if ($PSCmdlet.ParameterSetName -eq 'Diagnostic') {
     $files = @()
     if ($spouleurOk) {
         Titre "Files d'impression ('$Filtre')"
-        $files = Get-FilesCibles
+        $files = @(Get-FilesCibles)
         if (-not $files) {
             $toutes = @(Invoke-Etape 'Lecture de toutes les files' { Get-Printer } -Defaut @())
             Warn "Aucune file ne correspond. Files presentes : $(@($toutes.Name) -join ', ')"
@@ -1307,7 +1307,7 @@ if ($PSCmdlet.ParameterSetName -eq 'Diagnostic') {
         }
 
         Titre 'Pilotes'
-        $pilotes = Get-PilotesCibles
+        $pilotes = @(Get-PilotesCibles)
         foreach ($d in $pilotes) {
             Info "$($d.Name) - version $(Format-Version $d.DriverVersion) - v$($d.MajorVersion) - $($d.Manufacturer)"
             Info "  INF : $($d.InfPath)"
@@ -1332,13 +1332,13 @@ if ($PSCmdlet.ParameterSetName -eq 'Diagnostic') {
             }
         }
 
-        $pkgs = Get-PackagesMagasin $pilotes
+        $pkgs = @(Get-PackagesMagasin $pilotes)
         $pkgs | ForEach-Object { Info "Package : $($_.Driver) - $($_.ProviderName) - $($_.Version)" }
         if ($pkgs.Count -gt 1) { Warn 'Plusieurs packages pour le meme pilote : versions concurrentes.' }
     }
 
     Titre 'Logiciels HP'
-    $logiciels = Get-LogicielsHP
+    $logiciels = @(Get-LogicielsHP)
     $logiciels | ForEach-Object { Info "$($_.DisplayName) $($_.DisplayVersion)" }
     $smart = @(Invoke-Etape 'Lecture des applications du Store (HP Smart)' { Get-AppxPackage -AllUsers -Name '*HPPrinterControl*' } -Defaut @())
     $smart | ForEach-Object { Info "HP Smart : $($_.Version)" }
@@ -1399,12 +1399,12 @@ if ($PSCmdlet.ParameterSetName -eq 'Nettoyage') {
         Info 'Spouleur arrete : tentative de demarrage pour inventorier les files.'
         if (-not (Start-SpouleurGaranti)) { throw 'Spouleur impossible a demarrer : inventaire impossible, rien n a ete supprime. Redemarre le PC.' }
     }
-    $files     = Get-FilesCibles -Fatal
-    $pilotes   = Get-PilotesCibles -Fatal
+    $files     = @(Get-FilesCibles -Fatal)
+    $pilotes   = @(Get-PilotesCibles -Fatal)
     $noms      = @($pilotes | ForEach-Object Name)
     $ports     = @($files | ForEach-Object PortName | Sort-Object -Unique)
-    $pkgs      = Get-PackagesMagasin $pilotes -Fatal
-    $logiciels = Get-LogicielsHP
+    $pkgs      = @(Get-PackagesMagasin $pilotes -Fatal)
+    $logiciels = @(Get-LogicielsHP)
     $toutes    = @(Invoke-Etape 'Lecture de toutes les files' { Get-Printer } -Fatal)
 
     Titre 'Ce qui va etre supprime'
@@ -1544,7 +1544,7 @@ if ($PSCmdlet.ParameterSetName -eq 'Installation') {
     if (-not (Confirmer "L'assistant HP est-il completement termine ?")) { Info 'Relance -Installer une fois l assistant fini.'; return }
 
     Titre "File d'impression"
-    $files = Get-FilesCibles -Fatal
+    $files = @(Get-FilesCibles -Fatal)
     if ($files) {
         $file = $files[0]
         Ok "File creee par l'assistant : $($file.Name) ($($file.PortName))"
@@ -1567,7 +1567,7 @@ if ($PSCmdlet.ParameterSetName -eq 'Installation') {
 # --- E. EXPORT DE LA REFERENCE (PC qui imprime) -------------------------------
 if ($PSCmdlet.ParameterSetName -eq 'Export') {
     if (-not (Test-Spouleur)) { throw 'Spouleur arrete : impossible de lire la configuration de reference.' }
-    $files = Get-FilesCibles -Fatal
+    $files = @(Get-FilesCibles -Fatal)
     if (-not $files) { throw "Aucune file '$Filtre' sur ce PC : rien a exporter (verifie -Filtre)." }
     $file = $files[0]
     if ($files.Count -gt 1) {
@@ -1707,7 +1707,7 @@ if ($PSCmdlet.ParameterSetName -eq 'Import') {
             }
         } else { Info "Pilote '$($ref.Pilote.Nom)' absent de ce PC." }
 
-        $filesExistantes = Get-FilesCibles -Fatal
+        $filesExistantes = @(Get-FilesCibles -Fatal)
         if ($filesExistantes) {
             Info "File locale comparee : '$($filesExistantes[0].Name)'"
             Compare-InstantaneComplet $ref.Instantane (Get-InstantaneComplet $filesExistantes[0])

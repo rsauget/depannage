@@ -16,7 +16,7 @@ BeforeAll {
               'Get-Val', 'Get-Noms', 'ConvertTo-ValeurTexte', 'ConvertTo-Instantane', 'Compare-Instantanes',
               'ConvertFrom-EtatProduitSecurite', 'Find-EditeursSecurite', 'Test-ConcerneImpression', 'Test-PortCouvert', 'Get-RaisonRegleBloquante',
               'Test-NomHoteValide', 'Get-NomPort',
-              'New-RequeteMdns', 'Read-NomDns', 'ConvertFrom-ReponseMdns', 'ConvertTo-ImprimantesMdns', 'New-SondeWsd', 'ConvertFrom-ReponseWsd'
+              'New-RequeteMdns', 'Read-NomDns', 'ConvertFrom-ReponseMdns', 'ConvertTo-ImprimantesMdns', 'New-SondeWsd', 'ConvertFrom-ReponseWsd', 'Get-PackagesMagasin'
     $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $pures -contains $n.Name }, $true) |
         ForEach-Object { . ([scriptblock]::Create($_.Extent.Text)) }
     # Table des editeurs (variable de script utilisee par Find-EditeursSecurite)
@@ -441,5 +441,15 @@ Describe 'WSD : sonde et ProbeMatches' {
     }
     It 'un PC Windows n est pas une imprimante' {
         (ConvertFrom-ReponseWsd '<wsd:Types>wsdp:Device pub:Computer</wsd:Types><wsd:XAddrs>http://192.168.1.10:5357/x</wsd:XAddrs>').EstImprimante | Should -BeFalse
+    }
+}
+
+Describe 'Regression CI : liste vide en mode strict' {
+    It 'Get-PackagesMagasin accepte $null (aucun pilote cible) sans erreur' {
+        # Une fonction qui renvoie @() donne $null a l'appelant ; en StrictMode, lire
+        # $null.InfPath etait fatal (premier essai reel sur Windows, sans file HP).
+        Set-StrictMode -Version 2
+        @(Get-PackagesMagasin $null).Count | Should -Be 0
+        @(Get-PackagesMagasin @()).Count   | Should -Be 0
     }
 }

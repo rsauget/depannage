@@ -81,3 +81,77 @@ jobs:
           name: rapports-essai-reel
           path: ~/Desktop/depannage-imprimante-*.txt
           if-no-files-found: warn
+
+  imprimante-factice:
+    # Chaine complete avec une imprimante factice : file Windows reelle (pilote PCL6 integre
+    # a Windows) -> port TCP/IP standard -> 127.0.0.1:9100 ou un ecouteur enregistre les jobs.
+    # Verifie que le diagnostic va au bout, que la page de test part, et qu'elle ARRIVE.
+    name: Imprimante factice (Windows PowerShell 5.1)
+    runs-on: windows-latest
+    needs: analyse-et-tests
+    defaults:
+      run:
+        shell: powershell
+    env:
+      DOSSIER_FACTICE: C:\imprimante-factice
+      NOM_FILE: HP OfficeJet Pro 8120e (CI)
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Demarrage de l'imprimante factice (RAW 9100 + serveur web HP)
+        run: |
+          foreach ($role in 'Raw', 'Web') {
+            Start-Process powershell -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass',
+              '-File', "$PWD\.github\scripts\Imprimante-Factice.ps1", '-Role', $role, '-Dossier', $env:DOSSIER_FACTICE)
+          }
+          $limite = (Get-Date).AddSeconds(30)
+          while (-not ((Test-Path "$env:DOSSIER_FACTICE\raw.pret") -and (Test-Path "$env:DOSSIER_FACTICE\web.pret"))) {
+            if ((Get-Date) -gt $limite) { throw 'Imprimante factice non demarree' }
+            Start-Sleep -Milliseconds 500
+          }
+          (Invoke-WebRequest http://127.0.0.1/DevMgmt/ProductConfigDyn.xml -UseBasicParsing).Content | Select-String MakeAndModel
+
+      - name: Creation de la file Windows
+        run: |
+          $pilote = @('Microsoft PCL6 Class Driver', 'Microsoft PS Class Driver', 'Generic / Text Only') |
+            Where-Object { try { Add-PrinterDriver -Name $_ -ErrorAction Stop; $true } catch { $false } } | Select-Object -First 1
+          if (-not $pilote) { throw 'Aucun pilote integre a Windows disponible' }
+          Add-PrinterPort -Name 'IP_127.0.0.1' -PrinterHostAddress '127.0.0.1' -PortNumber 9100
+          Add-Printer -Name $env:NOM_FILE -DriverName $pilote -PortName 'IP_127.0.0.1'
+          Get-Printer -Name $env:NOM_FILE | Format-List Name, DriverName, PortName, PrintProcessor, Datatype
+
+      - name: Diagnostic complet avec page de test
+        working-directory: imprimante-hp-8120e
+        run: |
+          powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\Depannage-HP-8120e.ps1 -IP 127.0.0.1
+          $code = $LASTEXITCODE
+          $rapport = Get-ChildItem "$env:USERPROFILE\Desktop\depannage-imprimante-*.txt" | Sort-Object LastWriteTime | Select-Object -Last 1
+          if ($code -eq 1) { throw "Arret sur erreur (code $code)" }
+          if (-not (Select-String -Path $rapport.FullName -Pattern 'Job parti vers le port' -Quiet)) { throw 'Le rapport ne confirme pas l envoi de la page de test' }
+          if (-not (Select-String -Path $rapport.FullName -Pattern 'HP OfficeJet Pro 8120e series' -Quiet)) { throw 'Modele de l imprimante factice non identifie' }
+          exit 0
+
+      - name: La page de test est arrivee a l'imprimante factice
+        run: |
+          $jobs = @(Get-ChildItem "$env:DOSSIER_FACTICE\job-*.bin" -ErrorAction SilentlyContinue)
+          $jobs | Format-Table Name, Length
+          if (-not ($jobs | Where-Object Length -gt 1000)) { throw 'Aucun job recu par l imprimante factice' }
+
+      - name: Export de la configuration de reference
+        # Le pilote integre a Windows n'est pas un package tiers : pnputil /export-driver peut le refuser.
+        continue-on-error: true
+        working-directory: imprimante-hp-8120e
+        run: |
+          powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\Depannage-HP-8120e.ps1 -Exporter -Dossier $env:RUNNER_TEMP
+          if ($LASTEXITCODE -eq 1) { throw "Arret sur erreur (code $LASTEXITCODE)" }
+          exit 0
+
+      - name: Rapports et jobs recus
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rapports-imprimante-factice
+          path: |
+            ~/Desktop/depannage-imprimante-*.txt
+            C:\imprimante-factice\job-*.bin
+          if-no-files-found: warn
