@@ -1,0 +1,83 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  analyse-et-tests:
+    name: Analyse + tests (${{ matrix.shell == 'powershell' && 'Windows PowerShell 5.1' || 'PowerShell 7' }})
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # 5.1 = la version presente sur les PC Windows 10/11 ; 7 = verification croisee.
+        shell: [powershell, pwsh]
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Installation de Pester 5 et PSScriptAnalyzer
+        run: |
+          [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+          Set-PSRepository PSGallery -InstallationPolicy Trusted
+          Install-Module Pester -MinimumVersion 5.5.0 -Scope CurrentUser -Force -SkipPublisherCheck
+          Install-Module PSScriptAnalyzer -Scope CurrentUser -Force
+          $PSVersionTable.PSVersion
+
+      - name: Analyse statique (PSScriptAnalyzer)
+        run: |
+          $res = Invoke-ScriptAnalyzer -Path . -Recurse -Settings ./PSScriptAnalyzerSettings.psd1
+          $res | Format-Table RuleName, ScriptName, Line, Message -AutoSize -Wrap | Out-String -Width 200
+          if ($res) { throw "$(@($res).Count) probleme(s) detecte(s)" }
+
+      - name: Tests unitaires (Pester)
+        run: |
+          Import-Module Pester -MinimumVersion 5.5.0
+          $cfg = New-PesterConfiguration
+          $cfg.Run.Path = '.'
+          $cfg.Run.Exit = $true
+          $cfg.Output.Verbosity = 'Detailed'
+          $cfg.TestResult.Enabled = $true
+          Invoke-Pester -Configuration $cfg
+
+  essai-reel:
+    # Lance les scripts pour de vrai sur une machine Windows (administrateur, sans imprimante) :
+    # valide les cmdlets d'impression, le registre, la securite, la decouverte reseau.
+    # Code 1 = arret sur erreur = echec ; 0 ou 2 (alertes, normales sans imprimante) = succes.
+    name: Essai reel (Windows PowerShell 5.1, sans imprimante)
+    runs-on: windows-latest
+    needs: analyse-et-tests
+    defaults:
+      run:
+        shell: powershell
+        working-directory: imprimante-hp-8120e
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Detection reseau
+        run: |
+          powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\Depannage-HP-8120e.ps1 -Detecter
+          if ($LASTEXITCODE -eq 1) { throw "Arret sur erreur (code $LASTEXITCODE)" }
+          exit 0
+
+      - name: Diagnostic complet (sans page de test)
+        run: |
+          powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\Depannage-HP-8120e.ps1 -IP 127.0.0.1 -SansTest
+          if ($LASTEXITCODE -eq 1) { throw "Arret sur erreur (code $LASTEXITCODE)" }
+          exit 0
+
+      - name: Rapports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rapports-essai-reel
+          path: ~/Desktop/depannage-imprimante-*.txt
+          if-no-files-found: warn

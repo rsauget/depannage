@@ -1,0 +1,5 @@
+# Scripts Windows : fins de ligne CRLF dans le depot clone sous Windows
+*.ps1  text eol=crlf
+*.psd1 text eol=crlf
+*.md   text eol=lf
+*.yml  text eol=lf
