@@ -443,6 +443,20 @@ function ConvertFrom-ReponseWsd {
     }
 }
 
+# Chemins complets des fichiers d'un objet pilote (MSFT_PrinterDriver ou Win32_PrinterDriver).
+function Get-ListeFichiersPilote {
+    param($Pilote)
+    if ($null -eq $Pilote) { return @() }
+    $principal = @('Path', 'DriverPath') | ForEach-Object { Get-Val $Pilote $_ } | Where-Object { $_ } | Select-Object -First 1
+    $bruts = @($principal, (Get-Val $Pilote 'ConfigFile'), (Get-Val $Pilote 'DataFile'), (Get-Val $Pilote 'HelpFile')) + @(Get-Val $Pilote 'DependentFiles') |
+             Where-Object { $_ }
+    $racine = $bruts | Where-Object { [IO.Path]::IsPathRooted($_) } | Select-Object -First 1
+    $dossier = if ($racine) { Split-Path $racine -Parent } else { $null }
+    @($bruts | ForEach-Object {
+        if ([IO.Path]::IsPathRooted($_)) { $_ } elseif ($dossier) { Join-Path $dossier $_ }
+    } | Sort-Object -Unique)
+}
+
 # Nom d'hote valide (RFC 1123), et pas une adresse IP.
 function Test-NomHoteValide {
     param([string]$Nom)
@@ -1083,11 +1097,20 @@ function Get-EmpreinteComposantsWindows {
 }
 
 # Tous les fichiers d'un pilote installe, en chemins complets.
+# Tous les fichiers d'un pilote installe, en chemins complets. Lecture tolerante : le nom de la
+# propriete du fichier principal differe entre Get-PrinterDriver (MSFT_PrinterDriver) et
+# Win32_PrinterDriver (DriverPath) ; repli sur Win32_PrinterDriver si rien n'est lisible.
 function Get-FichiersPilote([object]$Pilote) {
-    $dossier = Split-Path $Pilote.DriverPath -Parent
-    @(@($Pilote.DriverPath, $Pilote.ConfigFile, $Pilote.DataFile) + @($Pilote.DependentFiles) |
-        Where-Object { $_ } |
-        ForEach-Object { if ([IO.Path]::IsPathRooted($_)) { $_ } else { Join-Path $dossier $_ } })
+    if ($null -eq $Pilote) { return @() }
+    $fichiers = @(Get-ListeFichiersPilote $Pilote)
+    if (-not $fichiers) {
+        $w = Invoke-Etape "Lecture WMI du pilote '$($Pilote.Name)'" {
+            Get-CimInstance Win32_PrinterDriver | Where-Object { ($_.Name -split ',')[0] -eq $Pilote.Name } | Select-Object -First 1
+        }
+        $fichiers = @(Get-ListeFichiersPilote $w)
+    }
+    if (-not $fichiers) { Warn "Fichiers du pilote '$($Pilote.Name)' illisibles : empreintes non calculees." }
+    $fichiers
 }
 
 # Valeurs d'une cle HKLM et de ses sous-cles, via .NET : le fournisseur

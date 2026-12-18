@@ -119,6 +119,8 @@ jobs:
           Add-PrinterPort -Name 'IP_127.0.0.1' -PrinterHostAddress '127.0.0.1' -PortNumber 9100
           Add-Printer -Name $env:NOM_FILE -DriverName $pilote -PortName 'IP_127.0.0.1'
           Get-Printer -Name $env:NOM_FILE | Format-List Name, DriverName, PortName, PrintProcessor, Datatype
+          # Proprietes reelles de l'objet pilote (reference pour le script)
+          Get-PrinterDriver -Name $pilote | Format-List * | Out-String -Width 200
 
       - name: Diagnostic complet avec page de test
         working-directory: imprimante-hp-8120e

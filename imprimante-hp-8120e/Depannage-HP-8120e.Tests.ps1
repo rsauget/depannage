@@ -16,7 +16,7 @@ BeforeAll {
               'Get-Val', 'Get-Noms', 'ConvertTo-ValeurTexte', 'ConvertTo-Instantane', 'Compare-Instantanes',
               'ConvertFrom-EtatProduitSecurite', 'Find-EditeursSecurite', 'Test-ConcerneImpression', 'Test-PortCouvert', 'Get-RaisonRegleBloquante',
               'Test-NomHoteValide', 'Get-NomPort',
-              'New-RequeteMdns', 'Read-NomDns', 'ConvertFrom-ReponseMdns', 'ConvertTo-ImprimantesMdns', 'New-SondeWsd', 'ConvertFrom-ReponseWsd', 'Get-PackagesMagasin'
+              'New-RequeteMdns', 'Read-NomDns', 'ConvertFrom-ReponseMdns', 'ConvertTo-ImprimantesMdns', 'New-SondeWsd', 'ConvertFrom-ReponseWsd', 'Get-PackagesMagasin', 'Get-ListeFichiersPilote'
     $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $pures -contains $n.Name }, $true) |
         ForEach-Object { . ([scriptblock]::Create($_.Extent.Text)) }
     # Table des editeurs (variable de script utilisee par Find-EditeursSecurite)
@@ -451,5 +451,27 @@ Describe 'Regression CI : liste vide en mode strict' {
         Set-StrictMode -Version 2
         @(Get-PackagesMagasin $null).Count | Should -Be 0
         @(Get-PackagesMagasin @()).Count   | Should -Be 0
+    }
+}
+
+Describe 'Get-ListeFichiersPilote' {
+    BeforeAll { $d = Join-Path ([IO.Path]::GetTempPath()) 'spool-x64-3' }   # chemin absolu sous Windows comme sous Linux
+    It 'objet Get-PrinterDriver (Path) : chemins complets, fichiers relatifs completes' {
+        $p = [pscustomobject]@{ Name = 'X'; Path = (Join-Path $d 'unidrv.dll'); ConfigFile = (Join-Path $d 'unidrvui.dll'); DataFile = 'hp.gpd'; HelpFile = $null
+                                DependentFiles = @('a.dll', (Join-Path $d 'b.ini')) }
+        $f = Get-ListeFichiersPilote $p
+        $f | Should -Contain (Join-Path $d 'unidrv.dll')
+        $f | Should -Contain (Join-Path $d 'hp.gpd')
+        $f | Should -Contain (Join-Path $d 'a.dll')
+        $f.Count | Should -Be 5
+    }
+    It 'objet Win32_PrinterDriver (DriverPath)' {
+        $w = [pscustomobject]@{ Name = 'X,3,Windows x64'; DriverPath = (Join-Path $d 'mxdwdrv.dll'); ConfigFile = (Join-Path $d 'PrintConfig.dll'); DataFile = $null; DependentFiles = $null }
+        @(Get-ListeFichiersPilote $w).Count | Should -Be 2
+    }
+    It 'objet sans aucune propriete de fichier, en mode strict' {
+        Set-StrictMode -Version 2
+        @(Get-ListeFichiersPilote ([pscustomobject]@{ Name = 'X' })).Count | Should -Be 0
+        @(Get-ListeFichiersPilote $null).Count | Should -Be 0
     }
 }
