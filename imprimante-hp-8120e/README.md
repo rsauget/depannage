@@ -4,25 +4,19 @@
 
 **Ce que fait le script :** diagnostic complet, nettoyage, réinstallation du pilote, copie de la configuration d'un PC qui fonctionne, réparation de Windows. Chaque étape est séparée et dit ce qu'elle va modifier.
 
-## Télécharger
+## Télécharger et lancer
 
-**→ [rsauget.github.io/depannage/imprimante-hp-8120e](https://rsauget.github.io/depannage/imprimante-hp-8120e/)** : la commande à copier, avec l'empreinte de la dernière version.
+Tout est sur **[la page du site](https://rsauget.github.io/depannage/imprimante-hp-8120e/)**, écrite pour des non-informaticiens. Elle donne une commande unique à coller dans PowerShell ouvert en administrateur, qui :
 
-En résumé, dans PowerShell **ouvert en administrateur** (clic droit sur le menu Démarrer > Terminal (administrateur)) :
-
-```powershell
-New-Item -ItemType Directory C:\Depannage -Force | Set-Location
-Invoke-WebRequest https://rsauget.github.io/depannage/imprimante-hp-8120e/Depannage-HP-8120e.ps1 -OutFile Depannage-HP-8120e.ps1 -UseBasicParsing
-(Get-FileHash .\Depannage-HP-8120e.ps1).Hash -eq '<empreinte affichée sur la page>'   # doit afficher True
-Unblock-File .\Depannage-HP-8120e.ps1
-Set-ExecutionPolicy -Scope Process Bypass
-```
+1. force TLS 1.2 (Windows PowerShell 5.1) et télécharge le script dans `C:\Depannage` ;
+2. vérifie son empreinte SHA-256 et **s'arrête** si elle ne correspond pas (ou si le téléchargement échoue) ;
+3. débloque le fichier, autorise les scripts pour cette fenêtre seulement (`-Force`, sans question de confirmation) et lance le diagnostic.
 
 Les versions précédentes sont dans les [Releases](https://github.com/rsauget/depannage/releases).
 
 ## Faire intervenir quelqu'un à distance (facultatif)
 
-Pour qu'une personne prenne la main sur le PC, y compris sur PowerShell en administrateur, suis le guide **[Prendre la main à distance avec AnyDesk](https://rsauget.github.io/depannage/anydesk/)**. Rien n'est à installer sur le PC.
+Pour qu'une personne prenne la main sur le PC, y compris sur PowerShell en administrateur, suis le guide **[Laisser quelqu'un prendre la main à distance](https://rsauget.github.io/depannage/anydesk/)**. Rien n'est à installer sur le PC.
 
 ## Utiliser
 

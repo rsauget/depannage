@@ -1,0 +1,59 @@
+<h1>L’imprimante HP n’imprime plus depuis ce PC</h1>
+<p>Vous lancez une impression, le document apparaît un instant dans la liste d’attente puis disparaît, et l’imprimante ne fait rien. Cette page vous guide pour lancer un <strong>diagnostic automatique</strong>. Il produit un rapport à envoyer à la personne qui vous aide.</p>
+
+<div class="encadre">
+  <p><strong>Ce qu’il vous faut</strong></p>
+  <ul>
+    <li>Le PC Windows qui n’arrive plus à imprimer, connecté à Internet.</li>
+    <li>Le droit d’administrer ce PC : soit votre compte est administrateur, soit vous connaissez le mot de passe administrateur.</li>
+    <li>L’imprimante allumée, avec du papier : une page de test sera peut-être imprimée.</li>
+    <li>Environ 5 minutes.</li>
+  </ul>
+</div>
+
+<h2>Étape 1 — Ouvrir la fenêtre de commandes</h2>
+<ol>
+  <li>Faites un <strong>clic droit sur le bouton Démarrer</strong> (le logo Windows, en bas à gauche de l’écran).</li>
+  <li>Dans le menu qui s’ouvre, cliquez sur <strong>Terminal (administrateur)</strong>. Sous Windows 10, l’option s’appelle <strong>Windows PowerShell (administrateur)</strong>.</li>
+  <li>Windows demande : « Voulez-vous autoriser cette application à apporter des modifications à votre appareil ? ». Cliquez sur <strong>Oui</strong>, ou saisissez le mot de passe administrateur s’il est demandé.</li>
+</ol>
+<p>Une fenêtre bleue ou noire s’ouvre, avec du texte : c’est normal.</p>
+
+<h2>Étape 2 — Copier et coller la commande</h2>
+<ol>
+  <li>Cliquez sur le bouton vert <strong>Copier la commande</strong> ci-dessous. Inutile de lire le texte qui s’affiche en dessous.</li>
+  <li>Cliquez dans la fenêtre bleue ou noire, puis appuyez sur <kbd>Ctrl</kbd> + <kbd>V</kbd> (ou faites un clic droit) pour coller.</li>
+  <li>Appuyez sur <kbd>Entrée</kbd>.</li>
+</ol>
+{{BLOC_COMMANDE}}
+
+<h2>Étape 3 — Laisser faire</h2>
+<ul>
+  <li>Le diagnostic dure une à deux minutes. Beaucoup de lignes défilent : vous n’avez rien à lire.</li>
+  <li>Si une question s’affiche (par exemple l’adresse de l’imprimante), appuyez simplement sur <kbd>Entrée</kbd>.</li>
+  <li>Le diagnostic ne supprime rien et ne change pas vos réglages.</li>
+</ul>
+
+<h2>Étape 4 — Envoyer le rapport</h2>
+<p>À la fin, un fichier nommé <code>depannage-imprimante-…txt</code> apparaît sur le <strong>Bureau</strong>. Envoyez-le par e-mail à la personne qui vous aide : il contient tout ce qu’il faut pour trouver la panne.</p>
+<p>Vous pouvez ensuite fermer la fenêtre bleue ou noire.</p>
+
+<h2>En cas de souci</h2>
+<dl>
+  <dt>Le message rouge « Téléchargement impossible » s’affiche</dt>
+  <dd>Le PC n’arrive pas à joindre Internet. Vérifiez la connexion (par exemple en ouvrant un site web), puis recommencez à l’étape 2.</dd>
+  <dt>Le message rouge « Fichier incorrect » s’affiche</dt>
+  <dd>Le fichier téléchargé n’est pas le bon : <strong>n’allez pas plus loin</strong>, et prévenez la personne qui vous aide.</dd>
+  <dt>Un message commence par « ARRET »</dt>
+  <dd>Le diagnostic s’est arrêté et explique pourquoi. Envoyez quand même le rapport du Bureau.</dd>
+  <dt>Le menu « administrateur » n’apparaît pas, ou Windows refuse</dt>
+  <dd>Votre compte n’a pas les droits nécessaires : demandez à la personne qui gère ce PC.</dd>
+  <dt>Vous préférez que quelqu’un le fasse à votre place</dt>
+  <dd>Suivez le guide <a href="../anydesk/"><strong>Laisser quelqu’un prendre la main à distance</strong></a> : la personne qui vous aide pourra tout faire depuis chez elle.</dd>
+</dl>
+
+<details>
+  <summary>Détails techniques (pour la personne qui aide)</summary>
+  <p>Script <code>{{SCRIPT}}</code>, version {{VERSION}}. La commande télécharge le script, vérifie son empreinte SHA-256 (<code class="empreinte">{{EMPREINTE}}</code>), s’arrête si elle ne correspond pas, puis lance le diagnostic. Le diagnostic active le journal PrintService, active l’audit des connexions bloquées le temps de la page de test (puis le restaure), et écrit son rapport sur le Bureau.</p>
+  <p>Autres modes (nettoyage, réinstallation, export/import d’une configuration de référence, réparation de Windows) : <a href="{{LIEN_MODE_EMPLOI}}">mode d’emploi complet</a> · <a href="{{LIEN_VERSION}}">fichiers de cette version</a> · <a href="{{LIEN_SOURCE}}">code source</a>.</p>
+</details>

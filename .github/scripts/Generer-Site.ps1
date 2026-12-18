@@ -56,9 +56,16 @@ a { color: var(--accent); }
 .carte strong { display: block; color: var(--accent); }
 .bloc { position: relative; }
 pre { background: var(--code); border: 1px solid var(--bord); border-radius: 8px; padding: 1rem; overflow-x: auto; font: 13.5px/1.5 ui-monospace, "Cascadia Code", Consolas, monospace; }
-button.copier { position: absolute; top: .5rem; right: .5rem; border: 1px solid var(--bord); background: var(--fond); color: var(--texte); border-radius: 6px; padding: .25rem .6rem; font-size: .8rem; cursor: pointer; }
+button.copier { display: block; width: 100%; margin: .8rem 0 .5rem; padding: .9rem 1rem; border: 0; border-radius: 10px; background: var(--accent); color: #fff; font: 600 1.05rem/1.2 system-ui, -apple-system, "Segoe UI", sans-serif; cursor: pointer; }
+button.copier.copie { background: #2f855a; }
+.bloc pre { white-space: pre-wrap; word-break: break-all; font-size: 11.5px; color: var(--doux); margin-top: 0; }
 code { font-family: ui-monospace, Consolas, monospace; font-size: .9em; background: var(--code); padding: .1rem .3rem; border-radius: 4px; }
 .empreinte { word-break: break-all; }
+details { margin: 2.5rem 0 0; border-top: 1px solid var(--bord); padding-top: 1rem; }
+summary { cursor: pointer; color: var(--doux); }
+details p { font-size: .9rem; color: var(--doux); }
+.encadre ul { margin: .3rem 0 .2rem; padding-left: 1.2rem; }
+li { margin: .25rem 0; }
 h3 { font-size: 1rem; margin: 1.5rem 0 .4rem; }
 table { border-collapse: collapse; width: 100%; margin: .8rem 0; font-size: .95rem; }
 th, td { border: 1px solid var(--bord); padding: .45rem .6rem; text-align: left; vertical-align: top; }
@@ -72,7 +79,11 @@ dd { margin: .3rem 0 0 0; }
 '@
 $js = @'
 document.querySelectorAll('button.copier').forEach(b => b.addEventListener('click', () => {
-  navigator.clipboard.writeText(b.nextElementSibling.innerText).then(() => { b.textContent = 'Copié'; setTimeout(() => b.textContent = 'Copier', 1500); });
+  const texte = b.textContent;
+  navigator.clipboard.writeText(b.nextElementSibling.innerText).then(() => {
+    b.textContent = '✓ Commande copiée : collez-la maintenant'; b.classList.add('copie');
+    setTimeout(() => { b.textContent = texte; b.classList.remove('copie'); }, 4000);
+  });
 }));
 '@
 
@@ -106,33 +117,51 @@ foreach ($dossier in Get-ChildItem $Site -Directory | Sort-Object Name) {
     $sha = (($ligne -split '\s+')[0]).ToUpperInvariant()
     $calcule = (Get-FileHash $script.FullName -Algorithm SHA256).Hash
     if ($sha -ne $calcule) { throw "$projet : empreinte de $($script.Name) incoherente avec SHA256SUMS.txt" }
-    $info = Read-Resume (Join-Path $projet 'README.md')
-    $urlScript = "$urlSite/$projet/$($script.Name)"
-    # Section propre au projet, facultative : <projet>/page-extra.html (fragment HTML, versionne avec le projet).
-    $fichierExtra = Join-Path $projet 'page-extra.html'
-    $extra = if (Test-Path $fichierExtra) { Get-Content $fichierExtra -Raw -Encoding UTF8 } else { '' }
+    $nomScript = $script.Name
+    $urlScript = "$urlSite/$projet/$nomScript"
+    $liens = @{
+        LIEN_VERSION     = "$urlDepot/releases/tag/$tag"
+        LIEN_MODE_EMPLOI = "$urlDepot/blob/$tag/$projet/README.md"
+        LIEN_SOURCE      = "$urlDepot/tree/$tag/$projet"
+    }
 
-    $commande = @"
-New-Item -ItemType Directory C:\Depannage -Force | Set-Location
-Invoke-WebRequest $urlScript -OutFile $($script.Name) -UseBasicParsing
-(Get-FileHash .\$($script.Name)).Hash -eq '$sha'   # doit afficher True
-Unblock-File .\$($script.Name)
-Set-ExecutionPolicy -Scope Process Bypass
-.\$($script.Name) -Detecter
-"@
-    $corps = @"
-<p class="doux"><a href="../">depannage</a> / $(ConvertTo-HtmlSur $projet)</p>
+    # Commande en un seul bloc, pour un copier-coller sans risque : TLS 1.2 force (Windows PowerShell 5.1),
+    # arret net si le telechargement echoue ou si l'empreinte ne correspond pas, -Force pour eviter la
+    # question de confirmation de Set-ExecutionPolicy, puis lancement du diagnostic.
+    $commande = "& { `$ErrorActionPreference = 'Stop'; [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; " +
+                "Set-Location (New-Item C:\Depannage -ItemType Directory -Force); " +
+                "try { Invoke-WebRequest '$urlScript' -OutFile '$nomScript' -UseBasicParsing } catch { Write-Host 'Téléchargement impossible : vérifiez la connexion Internet.' -ForegroundColor Red; return }; " +
+                "if ((Get-FileHash .\$nomScript).Hash -ne '$sha') { Write-Host 'Fichier incorrect : ne continuez pas et prévenez la personne qui vous aide.' -ForegroundColor Red; return }; " +
+                "Unblock-File .\$nomScript; Set-ExecutionPolicy -Scope Process Bypass -Force; `$ErrorActionPreference = 'Continue'; .\$nomScript }"
+    $blocCommande = "<div class=""bloc""><button class=""copier"">📋 Copier la commande</button><pre>$(ConvertTo-HtmlSur $commande)</pre></div>"
+
+    # Page propre au projet (<projet>/page.html, avec emplacements {{...}}), sinon page generique.
+    $fichierPage = Join-Path $projet 'page.html'
+    if (Test-Path $fichierPage) {
+        $corps = Get-Content $fichierPage -Raw -Encoding UTF8
+        $valeurs = @{ BLOC_COMMANDE = $blocCommande; VERSION = (ConvertTo-HtmlSur $version); EMPREINTE = $sha; SCRIPT = (ConvertTo-HtmlSur $nomScript) } + $liens
+        foreach ($cle in $valeurs.Keys) { $corps = $corps.Replace("{{$cle}}", $valeurs[$cle]) }
+        $reste = [regex]::Matches($corps, '\{\{[A-Z_]+\}\}') | ForEach-Object Value
+        if ($reste) { throw "$projet/page.html : emplacement(s) inconnu(s) $($reste -join ', ')" }
+        $mTitre = [regex]::Match($corps, '<h1[^>]*>(.*?)</h1>', 'Singleline')
+        $mResume = [regex]::Match($corps, '<p>(.*?)</p>', 'Singleline')
+        $info = [pscustomobject]@{
+            Titre  = if ($mTitre.Success) { [System.Net.WebUtility]::HtmlDecode(($mTitre.Groups[1].Value -replace '<[^>]+>', '').Trim()) } else { $projet }
+            Resume = if ($mResume.Success) { [System.Net.WebUtility]::HtmlDecode(($mResume.Groups[1].Value -replace '<[^>]+>', '').Trim()) } else { '' }
+        }
+        $corps = "<p class=""doux""><a href=""../"">Accueil</a></p>`n$corps"
+    } else {
+        $info = Read-Resume (Join-Path $projet 'README.md')
+        $corps = @"
+<p class="doux"><a href="../">Accueil</a></p>
 <h1>$(ConvertTo-HtmlSur $info.Titre)</h1>
 <p>$(ConvertTo-HtmlSur $info.Resume)</p>
-<p class="doux">Version $(ConvertTo-HtmlSur $version) &middot; <a href="$urlDepot/releases/tag/$tag">version GitHub</a> &middot; <a href="$urlDepot/blob/$tag/$projet/README.md">mode d’emploi complet</a> &middot; <a href="$urlDepot/tree/$tag/$projet">code source</a></p>
-<h2>Télécharger et lancer</h2>
-<p>Dans PowerShell <strong>ouvert en administrateur</strong> :</p>
-<div class="bloc"><button class="copier">Copier</button><pre>$(ConvertTo-HtmlSur $commande)</pre></div>
-<p class="doux">La troisième ligne vérifie que le fichier téléchargé est exactement celui de la version $(ConvertTo-HtmlSur $version). Le meme fichier et son empreinte sont aussi sur la <a href="$urlDepot/releases/tag/$tag">page de la version</a>.</p>
-<h2>Empreinte SHA-256</h2>
-<p class="empreinte"><code>$sha</code></p>
-$extra
+<h2>Lancer</h2>
+<p>Dans PowerShell <strong>ouvert en administrateur</strong>, collez cette commande puis appuyez sur Entrée :</p>
+$blocCommande
+<p class="doux">Version $(ConvertTo-HtmlSur $version) · <a href="$($liens.LIEN_MODE_EMPLOI)">mode d’emploi complet</a></p>
 "@
+    }
     Write-Page (Join-Path $dossier.FullName 'index.html') $info.Titre $corps
     Remove-Item (Join-Path $dossier.FullName 'TAG')
     $projets += [pscustomobject]@{ Projet = $projet; Titre = $info.Titre; Resume = $info.Resume; Version = $version }
@@ -152,22 +181,23 @@ if (Test-Path $Guides) {
         $dossierGuide = Join-Path $Site $nom
         if (Test-Path $dossierGuide) { throw "Guide '$nom' : un projet porte deja ce nom" }
         New-Item -ItemType Directory -Path $dossierGuide -Force | Out-Null
-        Write-Page (Join-Path $dossierGuide 'index.html') $titreGuide "<p class=""doux""><a href=""../"">depannage</a> / guides</p>`n$contenu"
+        Write-Page (Join-Path $dossierGuide 'index.html') $titreGuide "<p class=""doux""><a href=""../"">Accueil</a></p>`n$contenu"
         $listeGuides += [pscustomobject]@{ Nom = $nom; Titre = $titreGuide; Resume = $resumeGuide }
     }
 }
 
 $cartes = ($projets | ForEach-Object {
-    "<a class=""carte"" href=""$($_.Projet)/""><strong>$(ConvertTo-HtmlSur $_.Titre)</strong><span class=""doux"">$(ConvertTo-HtmlSur $_.Projet) &middot; version $(ConvertTo-HtmlSur $_.Version)</span><br>$(ConvertTo-HtmlSur $_.Resume)</a>"
+    "<a class=""carte"" href=""$($_.Projet)/""><strong>$(ConvertTo-HtmlSur $_.Titre)</strong>$(ConvertTo-HtmlSur $_.Resume)</a>"
 }) -join "`n"
 if (-not $projets) { $cartes = '<p class="doux">Aucun projet publié pour le moment.</p>' }
 $index = @"
-<h1>depannage</h1>
-<p>Scripts de dépannage, un par problème. Chaque page donne la commande à copier pour télécharger la dernière version vérifiée du script.</p>
+<h1>Dépannage informatique</h1>
+<p>Des solutions pas à pas pour des pannes précises. Choisissez celle qui correspond à votre problème et suivez la page : il suffit de copier-coller, sans connaissance particulière.</p>
+<h2>Pannes</h2>
 $cartes
 $(if ($listeGuides) { "<h2>Guides</h2>`n" + (($listeGuides | ForEach-Object { "<a class=""carte"" href=""$($_.Nom)/""><strong>$(ConvertTo-HtmlSur $_.Titre)</strong>$(ConvertTo-HtmlSur $_.Resume)</a>" }) -join "`n") })
-<p class="doux"><a href="$urlDepot">Code source et tests</a></p>
+<p class="doux">Pour les techniciens : <a href="$urlDepot">code source et tests</a>.</p>
 "@
-Write-Page (Join-Path $Site 'index.html') 'depannage' $index
+Write-Page (Join-Path $Site 'index.html') 'Dépannage informatique' $index
 New-Item -ItemType File -Path (Join-Path $Site '.nojekyll') -Force | Out-Null
 Write-Host "Site genere : $($projets.Count) projet(s), $($listeGuides.Count) guide(s)."
