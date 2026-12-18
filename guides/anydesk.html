@@ -1,0 +1,101 @@
+<h1>Prendre la main à distance sur un PC Windows avec AnyDesk</h1>
+<p>Ce guide permet à quelqu’un de t’aider sur un PC Windows sans se déplacer : il voit l’écran, utilise la souris et le clavier, et peut piloter les fenêtres administrateur (PowerShell, installation de pilotes). Rien n’est installé sur le PC : AnyDesk se lance directement et disparaît à la fermeture.</p>
+<p class="doux">Deux rôles dans ce guide : <strong>la personne sur place</strong>, devant le PC Windows à dépanner, et <strong>la personne qui aide</strong>, sur un Mac ou un PC. Compte 5 minutes et un téléphone pour se parler.</p>
+
+<nav class="sommaire">
+  <strong>Sommaire</strong>
+  <ol>
+    <li><a href="#aidant">Préparer l’ordinateur de la personne qui aide</a></li>
+    <li><a href="#sur-place">Lancer AnyDesk sur le PC à dépanner</a></li>
+    <li><a href="#connexion">Se connecter et obtenir les droits administrateur</a></li>
+    <li><a href="#session">Pendant la session</a></li>
+    <li><a href="#fin">Terminer proprement</a></li>
+    <li><a href="#securite">Sécurité</a></li>
+    <li><a href="#problemes">Problèmes fréquents</a></li>
+    <li><a href="#pourquoi">Pourquoi AnyDesk</a></li>
+  </ol>
+</nav>
+
+<h2 id="aidant">1. Préparer l’ordinateur de la personne qui aide</h2>
+<h3>Sur un Mac</h3>
+<ol>
+  <li>Télécharge AnyDesk pour macOS sur le site officiel : <a href="https://download.anydesk.com/anydesk.dmg" rel="noopener">anydesk.dmg</a>.</li>
+  <li>Ouvre le fichier téléchargé et lance AnyDesk. Pour le garder, glisse-le dans le dossier Applications.</li>
+  <li>macOS peut proposer d’autoriser l’<em>enregistrement de l’écran</em> et l’<em>accessibilité</em>. Ces autorisations servent uniquement à ce que <strong>quelqu’un prenne la main sur ton Mac</strong> : elles ne sont pas nécessaires pour aider. Tu peux ignorer ces demandes.</li>
+</ol>
+<h3>Sur un PC Windows</h3>
+<p>Télécharge <a href="https://download.anydesk.com/AnyDesk.exe" rel="noopener">AnyDesk.exe</a> et lance-le, sans l’installer.</p>
+
+<h2 id="sur-place">2. Lancer AnyDesk sur le PC à dépanner</h2>
+<ol>
+  <li>Télécharge AnyDesk depuis le site officiel : <a href="https://download.anydesk.com/AnyDesk.exe" rel="noopener">AnyDesk.exe (lien direct)</a>. Si le lien ne marche pas, passe par la <a href="https://anydesk.com/fr/downloads/windows" rel="noopener">page de téléchargement officielle</a>. N’utilise pas d’autre site.</li>
+  <li>Double-clique sur <code>AnyDesk.exe</code> dans le dossier Téléchargements. Si Windows demande confirmation pour ouvrir un fichier téléchargé, accepte.</li>
+  <li><strong>N’installe pas AnyDesk</strong> si une proposition d’installation apparaît : la version lancée directement suffit, et rien ne restera sur le PC.</li>
+  <li>Repère le <strong>numéro AnyDesk</strong> affiché dans la fenêtre (une suite de chiffres) et donne-le par téléphone à la personne qui aide.</li>
+</ol>
+
+<h2 id="connexion">3. Se connecter et obtenir les droits administrateur</h2>
+<ol>
+  <li><strong>La personne qui aide</strong> saisit le numéro AnyDesk du PC à dépanner dans le champ de saisie en haut de sa fenêtre AnyDesk, puis lance la connexion.</li>
+  <li><strong>Sur place</strong>, une fenêtre de demande de connexion s’ouvre. Vérifie au téléphone que c’est bien la personne attendue.</li>
+  <li>Clique sur le grand bouton <strong>« Accepter »</strong> précédé de l’icône bouclier de Windows (pas sur le simple bouton d’acceptation) : la session aura les droits administrateur.</li>
+  <li>Windows affiche une demande d’autorisation : clique sur <strong>Oui</strong> (ou saisis le mot de passe administrateur s’il est demandé).</li>
+</ol>
+<div class="encadre">
+  <p><strong>Si la session a été acceptée sans les droits administrateur</strong>, la personne qui aide peut les demander après coup : menu <strong>Action</strong> &gt; <strong>« Request elevation »</strong> (demander l’élévation). La personne sur place accepte la demande, puis la fenêtre de Windows.</p>
+  <p><strong>Si personne sur place ne connaît le mot de passe administrateur</strong>, la personne qui aide peut choisir, dans cette même demande, de transmettre elle-même les identifiants (<em>« Transmit authentication data »</em>) : la personne sur place accepte sans les voir.</p>
+</div>
+
+<h2 id="session">4. Pendant la session</h2>
+<h3>Clavier Mac vers PC Windows</h3>
+<p>Les touches du Mac correspondent à celles du PC ainsi :</p>
+<table>
+  <thead><tr><th>Sur le Mac</th><th>Effet sur le PC</th><th>Exemple</th></tr></thead>
+  <tbody>
+    <tr><td><kbd>control</kbd></td><td>Ctrl</td><td><kbd>control</kbd>+<kbd>C</kbd> / <kbd>control</kbd>+<kbd>V</kbd> pour copier / coller dans Windows</td></tr>
+    <tr><td><kbd>option</kbd></td><td>Alt</td><td><kbd>option</kbd>+<kbd>Tab</kbd> pour changer de fenêtre</td></tr>
+    <tr><td><kbd>command</kbd></td><td>Touche Windows</td><td><kbd>command</kbd> seule ouvre le menu Démarrer</td></tr>
+  </tbody>
+</table>
+<p class="doux">Pour copier un texte depuis le Mac vers le PC : copie-le sur le Mac avec <kbd>command</kbd>+<kbd>C</kbd>, puis colle-le dans Windows avec <kbd>control</kbd>+<kbd>V</kbd>.</p>
+<h3>Ouvrir PowerShell en administrateur</h3>
+<p>Une fois la session élevée : clic droit sur le menu Démarrer &gt; <strong>Terminal (administrateur)</strong> ou <strong>Windows PowerShell (administrateur)</strong>. La personne qui aide peut alors taper et coller des commandes dans cette fenêtre.</p>
+<h3>Récupérer un fichier (un rapport de diagnostic, par exemple)</h3>
+<p>AnyDesk a un gestionnaire de fichiers pour transférer des fichiers entre les deux ordinateurs (dans la fenêtre de session, ou via <em>« Browse files »</em> au moment de la connexion).</p>
+
+<h2 id="fin">5. Terminer proprement</h2>
+<ol>
+  <li>La personne qui aide se déconnecte.</li>
+  <li>Sur place : ferme la fenêtre AnyDesk. La session ne peut plus être reprise.</li>
+  <li>Supprime <code>AnyDesk.exe</code> du dossier Téléchargements si tu ne comptes pas le réutiliser.</li>
+</ol>
+
+<h2 id="securite">6. Sécurité</h2>
+<ul>
+  <li><strong>N’accepte une connexion que de quelqu’un que tu connais et que tu as contacté toi-même.</strong> AnyDesk est très utilisé par les escrocs au faux support technique (« ici le support Microsoft, votre ordinateur est infecté ») : un vrai service ne t’appelle jamais pour prendre la main sur ton PC.</li>
+  <li>Tant que la session est ouverte, tu vois tout ce que fait la personne. Pour couper immédiatement, ferme la fenêtre AnyDesk.</li>
+  <li>Les droits administrateur donnent un accès complet au PC : ne les accorde qu’à une personne de confiance, et seulement le temps du dépannage.</li>
+</ul>
+
+<h2 id="problemes">7. Problèmes fréquents</h2>
+<dl>
+  <dt>L’écran devient noir et le pointeur apparaît barré</dt>
+  <dd>Windows demande une confirmation sur le PC à dépanner, et la session n’a pas les droits pour l’afficher. La personne sur place doit cliquer sur <strong>Oui</strong> (ou <strong>Non</strong>) : tout redevient normal ensuite. Pour éviter que ça se reproduise, demande l’élévation (étape 3).</dd>
+  <dt>Impossible de cliquer ou de taper dans une fenêtre administrateur</dt>
+  <dd>La session n’a pas les droits administrateur : menu <strong>Action</strong> &gt; <strong>« Request elevation »</strong>.</dd>
+  <dt>Personne sur place ne connaît le mot de passe administrateur</dt>
+  <dd>Lors de la demande d’élévation, la personne qui aide transmet elle-même les identifiants (<em>« Transmit authentication data »</em>).</dd>
+  <dt>AnyDesk signale un « usage commercial »</dt>
+  <dd>La version gratuite est réservée à l’usage privé. Pour un usage professionnel, il faut une licence.</dd>
+  <dt>La connexion n’aboutit pas</dt>
+  <dd>Vérifie le numéro AnyDesk, que les deux ordinateurs ont accès à Internet, et que les deux fenêtres AnyDesk sont bien ouvertes. Certains réseaux d’entreprise ou d’établissement bloquent les logiciels de prise en main : essaie depuis une autre connexion si possible.</dd>
+</dl>
+
+<h2 id="pourquoi">8. Pourquoi AnyDesk</h2>
+<p>Pour dépanner, il faut souvent piloter des fenêtres administrateur. C’est là que les outils diffèrent :</p>
+<ul>
+  <li><strong>Assistance rapide</strong> (intégrée à Windows) : la personne qui aide doit être sur Windows. Elle ne fonctionne pas depuis un Mac.</li>
+  <li><strong>Chrome Remote Desktop</strong> : par défaut, la personne qui aide ne peut pas interagir avec les fenêtres administrateur. Il faut modifier une stratégie dans le registre du PC pour l’autoriser.</li>
+  <li><strong>TeamViewer</strong> (module sans installation) : la session ne démarre pas avec les droits administrateur. Il faut se connecter avec un compte administrateur Windows.</li>
+  <li><strong>RustDesk</strong> (logiciel libre) : fonctionne sur le même principe qu’AnyDesk (accepter et élever). C’est une bonne alternative.</li>
+</ul>

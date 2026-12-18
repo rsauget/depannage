@@ -10,7 +10,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Site,
-    [Parameter(Mandatory)][string]$Depot   # proprietaire/nom
+    [Parameter(Mandatory)][string]$Depot,  # proprietaire/nom
+    [string]$Guides = 'guides'             # fragments HTML des guides transverses (<nom>.html -> /<nom>/)
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2
@@ -58,6 +59,16 @@ pre { background: var(--code); border: 1px solid var(--bord); border-radius: 8px
 button.copier { position: absolute; top: .5rem; right: .5rem; border: 1px solid var(--bord); background: var(--fond); color: var(--texte); border-radius: 6px; padding: .25rem .6rem; font-size: .8rem; cursor: pointer; }
 code { font-family: ui-monospace, Consolas, monospace; font-size: .9em; background: var(--code); padding: .1rem .3rem; border-radius: 4px; }
 .empreinte { word-break: break-all; }
+h3 { font-size: 1rem; margin: 1.5rem 0 .4rem; }
+table { border-collapse: collapse; width: 100%; margin: .8rem 0; font-size: .95rem; }
+th, td { border: 1px solid var(--bord); padding: .45rem .6rem; text-align: left; vertical-align: top; }
+th { background: var(--code); }
+kbd { font-family: ui-monospace, Consolas, monospace; font-size: .85em; border: 1px solid var(--bord); border-bottom-width: 2px; border-radius: 4px; padding: .05rem .35rem; background: var(--code); }
+.encadre { border-left: 3px solid var(--accent); background: var(--code); padding: .6rem 1rem; border-radius: 0 8px 8px 0; margin: 1rem 0; }
+.sommaire { border: 1px solid var(--bord); border-radius: 10px; padding: .8rem 1.1rem; margin: 1.5rem 0; }
+.sommaire ol { margin: .4rem 0 0; padding-left: 1.3rem; }
+dt { font-weight: 600; margin-top: 1rem; }
+dd { margin: .3rem 0 0 0; }
 '@
 $js = @'
 document.querySelectorAll('button.copier').forEach(b => b.addEventListener('click', () => {
@@ -127,6 +138,25 @@ $extra
     $projets += [pscustomobject]@{ Projet = $projet; Titre = $info.Titre; Resume = $info.Resume; Version = $version }
 }
 
+# Guides transverses (ex. prise en main a distance) : une page par fragment HTML.
+$listeGuides = @()
+if (Test-Path $Guides) {
+    foreach ($g in Get-ChildItem $Guides -Filter *.html | Sort-Object Name) {
+        $contenu = Get-Content $g.FullName -Raw -Encoding UTF8
+        $m = [regex]::Match($contenu, '<h1[^>]*>(.*?)</h1>', 'Singleline')
+        if (-not $m.Success) { throw "Guide $($g.Name) : titre <h1> manquant" }
+        $titreGuide = [System.Net.WebUtility]::HtmlDecode(($m.Groups[1].Value -replace '<[^>]+>', '').Trim())
+        $p = [regex]::Match($contenu, '<p>(.*?)</p>', 'Singleline')
+        $resumeGuide = if ($p.Success) { [System.Net.WebUtility]::HtmlDecode(($p.Groups[1].Value -replace '<[^>]+>', '').Trim()) } else { '' }
+        $nom = $g.BaseName
+        $dossierGuide = Join-Path $Site $nom
+        if (Test-Path $dossierGuide) { throw "Guide '$nom' : un projet porte deja ce nom" }
+        New-Item -ItemType Directory -Path $dossierGuide -Force | Out-Null
+        Write-Page (Join-Path $dossierGuide 'index.html') $titreGuide "<p class=""doux""><a href=""../"">depannage</a> / guides</p>`n$contenu"
+        $listeGuides += [pscustomobject]@{ Nom = $nom; Titre = $titreGuide; Resume = $resumeGuide }
+    }
+}
+
 $cartes = ($projets | ForEach-Object {
     "<a class=""carte"" href=""$($_.Projet)/""><strong>$(ConvertTo-HtmlSur $_.Titre)</strong><span class=""doux"">$(ConvertTo-HtmlSur $_.Projet) &middot; version $(ConvertTo-HtmlSur $_.Version)</span><br>$(ConvertTo-HtmlSur $_.Resume)</a>"
 }) -join "`n"
@@ -135,8 +165,9 @@ $index = @"
 <h1>depannage</h1>
 <p>Scripts de dépannage, un par problème. Chaque page donne la commande à copier pour télécharger la dernière version vérifiée du script.</p>
 $cartes
+$(if ($listeGuides) { "<h2>Guides</h2>`n" + (($listeGuides | ForEach-Object { "<a class=""carte"" href=""$($_.Nom)/""><strong>$(ConvertTo-HtmlSur $_.Titre)</strong>$(ConvertTo-HtmlSur $_.Resume)</a>" }) -join "`n") })
 <p class="doux"><a href="$urlDepot">Code source et tests</a></p>
 "@
 Write-Page (Join-Path $Site 'index.html') 'depannage' $index
 New-Item -ItemType File -Path (Join-Path $Site '.nojekyll') -Force | Out-Null
-Write-Host "Site genere : $($projets.Count) projet(s)."
+Write-Host "Site genere : $($projets.Count) projet(s), $($listeGuides.Count) guide(s)."

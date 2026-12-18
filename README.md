@@ -6,6 +6,14 @@ Scripts de dépannage, un dossier par problème. Chaque dossier contient le scri
 |---|---|---|
 | [imprimante-hp-8120e](imprimante-hp-8120e/) | Windows 10/11 | Diagnostiquer et réparer une HP OfficeJet Pro 81xx dont les impressions disparaissent de la file sans rien imprimer |
 
+## Guides
+
+| Guide | Pour quoi faire |
+|---|---|
+| [Prendre la main à distance avec AnyDesk](https://rsauget.github.io/depannage/anydesk/) ([source](guides/anydesk.html)) | Faire intervenir quelqu'un à distance sur un PC Windows, depuis un Mac ou un PC, y compris sur les fenêtres administrateur |
+
+Un guide est un fragment HTML dans `guides/` : `guides/<nom>.html` est publié à l'adresse `/<nom>/` du site.
+
 ## Télécharger un script
 
 **→ [rsauget.github.io/depannage](https://rsauget.github.io/depannage/)** : une page par projet, avec la commande à copier dans PowerShell. Elle télécharge la dernière version publiée du script et vérifie son empreinte SHA-256.
