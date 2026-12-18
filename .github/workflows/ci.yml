@@ -138,12 +138,45 @@ jobs:
           if (-not ($jobs | Where-Object Length -gt 1000)) { throw 'Aucun job recu par l imprimante factice' }
 
       - name: Export de la configuration de reference
-        # Le pilote integre a Windows n'est pas un package tiers : pnputil /export-driver peut le refuser.
-        continue-on-error: true
         working-directory: imprimante-hp-8120e
         run: |
           powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\Depannage-HP-8120e.ps1 -Exporter -Dossier $env:RUNNER_TEMP
           if ($LASTEXITCODE -eq 1) { throw "Arret sur erreur (code $LASTEXITCODE)" }
+          $zip = Get-ChildItem "$env:RUNNER_TEMP\reference-imprimante-*.zip" | Select-Object -Last 1
+          if (-not $zip) { throw 'Aucun zip de reference produit' }
+          "ZIP_REFERENCE=$($zip.FullName)" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          exit 0
+
+      - name: Comparaison - une difference introduite doit etre detectee
+        working-directory: imprimante-hp-8120e
+        run: |
+          # On s'ecarte volontairement de la reference : conserver les documents imprimes.
+          Set-Printer -Name $env:NOM_FILE -KeepPrintedJobs $true
+          powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\Depannage-HP-8120e.ps1 -Importer $env:ZIP_REFERENCE
+          if ($LASTEXITCODE -eq 1) { throw "Arret sur erreur (code $LASTEXITCODE)" }
+          $rapport = Get-ChildItem "$env:USERPROFILE\Desktop\depannage-imprimante-*.txt" | Sort-Object LastWriteTime | Select-Object -Last 1
+          $alerte = Select-String -Path $rapport.FullName -Pattern '\[ALERTE\].*KeepPrintedJobs'
+          if (-not $alerte) { throw 'La difference KeepPrintedJobs n a pas ete signalee' }
+          $alerte.Line
+          if (-not (Select-String -Path $rapport.FullName -Pattern 'Integrite du paquet verifiee' -Quiet)) { throw 'Integrite du paquet non verifiee' }
+          exit 0
+
+      - name: Import - la file est recreee a l'identique et imprime
+        working-directory: imprimante-hp-8120e
+        run: |
+          Remove-Printer -Name $env:NOM_FILE
+          $avant = @(Get-ChildItem "$env:DOSSIER_FACTICE\job-*.bin").Count
+          powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\Depannage-HP-8120e.ps1 -Importer $env:ZIP_REFERENCE -ConfirmerTout
+          if ($LASTEXITCODE -eq 1) { throw "Arret sur erreur (code $LASTEXITCODE)" }
+          $file = Get-Printer -Name $env:NOM_FILE
+          $file | Format-List Name, DriverName, PortName, KeepPrintedJobs
+          if ($file.KeepPrintedJobs) { throw 'KeepPrintedJobs n a pas ete remis comme sur la reference' }
+          $rapport = Get-ChildItem "$env:USERPROFILE\Desktop\depannage-imprimante-*.txt" | Sort-Object LastWriteTime | Select-Object -Last 1
+          if (-not (Select-String -Path $rapport.FullName -Pattern 'Job parti vers le port' -Quiet)) { throw 'Page de test non envoyee apres import' }
+          Start-Sleep -Seconds 3
+          $apres = @(Get-ChildItem "$env:DOSSIER_FACTICE\job-*.bin" | Where-Object Length -gt 1000)
+          if ($apres.Count -le 0 -or @(Get-ChildItem "$env:DOSSIER_FACTICE\job-*.bin").Count -le $avant) { throw 'Aucun nouveau job recu apres import' }
+          Select-String -Path $rapport.FullName -Pattern 'identique a la reference|difference\(s\)' | ForEach-Object Line
           exit 0
 
       - name: Rapports et jobs recus

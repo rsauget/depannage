@@ -52,6 +52,11 @@
   la box lui donne une autre adresse. Le script verifie que le nom se resout
   vers la bonne imprimante, et signale le nom publie par la box quand il existe.
 
+  Pilotes integres a Windows (PCL6, PS, generique...) : l'export ne copie pas de
+  package (chaque Windows les possede deja), l'import les installe par leur nom.
+
+  -ConfirmerTout : repond oui a toutes les confirmations (automatisation, CI).
+
   Gestion des erreurs :
     - chaque commande passe par Invoke-Etape (cmdlets) ou Invoke-Natif (exe) ;
     - etape NON FATALE : alerte claire, le script continue ;
@@ -75,6 +80,9 @@ param(
     # meme si son IP change, a condition que la box resolve les noms locaux.
     [ValidateScript({ if ($_ -match '^(?=.{1,253}$)[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$' -and $_ -notmatch '^[\d.]+$') { $true } else { throw "'$_' n'est pas un nom d'hote valide (ex. HP1A2B3C ou HP1A2B3C.home)." } })]
     [string]$NomHote,
+
+    # Automatisation (CI) : repond "oui" a toutes les confirmations. A eviter en usage manuel.
+    [switch]$ConfirmerTout,
 
     [Parameter(ParameterSetName = 'Diagnostic')]
     [switch]$SansTest,
@@ -571,7 +579,10 @@ function Invoke-Natif {
     $sortie
 }
 
-function Confirmer([string]$q) { (Read-Host "$q (o/N)") -match '^(o|oui|y|yes)$' }
+function Confirmer([string]$q) {
+    if ($ConfirmerTout) { Write-Host "  $q -> oui (-ConfirmerTout)" -ForegroundColor Yellow; return $true }
+    (Read-Host "$q (o/N)") -match '^(o|oui|y|yes)$'
+}
 
 function Read-AdresseIP([string]$Question) {
     for ($i = 0; $i -lt 3; $i++) {
@@ -1584,7 +1595,10 @@ if ($PSCmdlet.ParameterSetName -eq 'Export') {
     $pilote = Invoke-Etape "Lecture du pilote '$($file.DriverName)'" { Get-PrinterDriver -Name $file.DriverName } -Fatal
     if (-not $pilote.InfPath) { throw "Le pilote '$($pilote.Name)' n'indique pas son INF : export impossible." }
     $pkg = @(Get-PackagesMagasin @($pilote) -Fatal) | Select-Object -First 1
-    if (-not $pkg) { throw "Package du pilote introuvable dans le magasin (INF $($pilote.InfPath))." }
+    # Pas de package tiers : pilote integre a Windows (son INF est dans le magasin mais n'est pas un oemNN.inf).
+    $integre = (-not $pkg) -and ($pilote.InfPath -match '\\DriverStore\\FileRepository\\') -and (Test-Path $pilote.InfPath)
+    if (-not $pkg -and -not $integre) { throw "Package du pilote introuvable dans le magasin (INF $($pilote.InfPath))." }
+    if ($integre) { Info "Pilote integre a Windows ($(Split-Path $pilote.InfPath -Leaf)) : rien a copier, l'import l'installera par son nom." }
     $port = Invoke-Etape "Lecture du port '$($file.PortName)'" { Get-PrinterPort -Name $file.PortName } -Fatal
     $cfg  = Invoke-Etape 'Lecture des preferences d impression' { Get-PrintConfiguration -PrinterName $file.Name } `
                 -Conseil 'les preferences (couleur, recto-verso...) ne seront pas copiees'
@@ -1597,9 +1611,11 @@ if ($PSCmdlet.ParameterSetName -eq 'Export') {
     } -Fatal
     try {
         Titre 'Collecte'
-        Info "Export du package $($pkg.Driver)..."
-        [void](Invoke-Natif "Export du pilote $($pkg.Driver)" 'pnputil.exe' @('/export-driver', $pkg.Driver, $dossierPilote) -Fatal `
-            -Conseil 'pnputil /export-driver exige Windows 10 1607 ou plus recent')
+        if (-not $integre) {
+            Info "Export du package $($pkg.Driver)..."
+            [void](Invoke-Natif "Export du pilote $($pkg.Driver)" 'pnputil.exe' @('/export-driver', $pkg.Driver, $dossierPilote) -Fatal `
+                -Conseil 'pnputil /export-driver exige Windows 10 1607 ou plus recent')
+        }
 
         Info 'Instantane complet de la configuration (file, WMI, port, pilote, preferences, peripherique, registre)...'
         $instantane = Get-InstantaneComplet $file
@@ -1623,7 +1639,7 @@ if ($PSCmdlet.ParameterSetName -eq 'Export') {
                 [pscustomobject]@{ Chemin = $_.FullName.Substring($travail.Length + 1); Sha256 = (Get-FileHash $_.FullName -Algorithm SHA256).Hash }
             }
         } -Fatal)
-        if (-not @($paquet | Where-Object { $_.Chemin -match '\.inf$' })) { throw 'Le package exporte ne contient aucun fichier INF.' }
+        if (-not $integre -and -not @($paquet | Where-Object { $_.Chemin -match '\.inf$' })) { throw 'Le package exporte ne contient aucun fichier INF.' }
 
         $os   = Invoke-Etape 'Lecture de la version de Windows' { Get-CimInstance Win32_OperatingSystem } -Fatal
         $hote = Get-Val $port 'PrinterHostAddress'
@@ -1635,7 +1651,8 @@ if ($PSCmdlet.ParameterSetName -eq 'Export') {
             File        = [ordered]@{ Nom = $file.Name; Pilote = $file.DriverName; Processeur = $file.PrintProcessor; Donnees = $file.Datatype }
             Pilote      = [ordered]@{
                 Nom = $pilote.Name; Type = $pilote.MajorVersion; Version = (Format-Version $pilote.DriverVersion)
-                Fabricant = $pilote.Manufacturer; Package = $pkg.Driver; InfOrigine = (Split-Path $pilote.InfPath -Leaf)
+                Fabricant = $pilote.Manufacturer; Package = $(if ($pkg) { $pkg.Driver }); InfOrigine = (Split-Path $pilote.InfPath -Leaf)
+                Integre = [bool]$integre
             }
             Port        = [ordered]@{ Nom = $port.Name; Description = $port.Description; Hote = $hote }
             PrintTicket = if ($cfg) { $cfg.PrintTicketXML } else { $null }
@@ -1722,13 +1739,19 @@ if ($PSCmdlet.ParameterSetName -eq 'Import') {
 
         # ===== 2. Application =====
         Titre 'Pilote de reference'
-        foreach ($inf in Get-ChildItem (Join-Path $travail 'pilote') -Filter *.inf -Recurse) {
-            [void](Invoke-Natif "Ajout du package $($inf.Name) au magasin" 'pnputil.exe' @('/add-driver', $inf.FullName) -CodesOk 0, 3010 -Fatal `
-                -Conseil 'package non signe ou refuse par la politique de securite')
-        }
+        $piloteIntegre = [bool](Get-Val $ref.Pilote 'Integre')
+        $dossierPaquetPilote = Join-Path $travail 'pilote'
+        if ($piloteIntegre) {
+            Info "Pilote integre a Windows ($($ref.Pilote.InfOrigine)) : installation par son nom, sans package."
+        } elseif (Test-Path $dossierPaquetPilote) {
+            foreach ($inf in Get-ChildItem $dossierPaquetPilote -Filter *.inf -Recurse) {
+                [void](Invoke-Natif "Ajout du package $($inf.Name) au magasin" 'pnputil.exe' @('/add-driver', $inf.FullName) -CodesOk 0, 3010 -Fatal `
+                    -Conseil 'package non signe ou refuse par la politique de securite')
+            }
+        } else { throw 'Le paquet de reference ne contient pas le pilote (dossier pilote absent) : refais l export.' }
         if (-not $piloteLocal) {
             Invoke-Etape "Installation du pilote '$($ref.Pilote.Nom)'" { Add-PrinterDriver -Name $ref.Pilote.Nom } -Fatal `
-                -Conseil 'le nom du pilote ne correspond a aucun modele du package'
+                -Conseil $(if ($piloteIntegre) { 'pilote integre absent de cette version de Windows' } else { 'le nom du pilote ne correspond a aucun modele du package' })
         }
         Ok "Pilote installe : $($ref.Pilote.Nom)"
 
