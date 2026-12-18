@@ -1264,9 +1264,10 @@ if (-not $admin) {
 # Rapport : Bureau, sinon dossier temporaire (Bureau redirige / OneDrive indisponible).
 $nomRapport = "depannage-imprimante-{0:yyyyMMdd-HHmmss}.txt" -f (Get-Date)
 $rapport = $null
-foreach ($dossier in [Environment]::GetFolderPath('Desktop'), $env:TEMP) {
-    try { Start-Transcript -Path (Join-Path $dossier $nomRapport) | Out-Null; $rapport = Join-Path $dossier $nomRapport; break }
-    catch { Write-Host "  Rapport impossible dans $dossier : $($_.Exception.Message)" -ForegroundColor Yellow }
+# Attention : les variables PowerShell sont insensibles a la casse ; "$dossier" ecraserait le parametre -Dossier.
+foreach ($emplacementRapport in [Environment]::GetFolderPath('Desktop'), $env:TEMP) {
+    try { Start-Transcript -Path (Join-Path $emplacementRapport $nomRapport) | Out-Null; $rapport = Join-Path $emplacementRapport $nomRapport; break }
+    catch { Write-Host "  Rapport impossible dans $emplacementRapport : $($_.Exception.Message)" -ForegroundColor Yellow }
 }
 
 $codeSortie = 0
