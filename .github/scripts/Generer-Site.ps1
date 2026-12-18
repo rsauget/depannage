@@ -97,6 +97,9 @@ foreach ($dossier in Get-ChildItem $Site -Directory | Sort-Object Name) {
     if ($sha -ne $calcule) { throw "$projet : empreinte de $($script.Name) incoherente avec SHA256SUMS.txt" }
     $info = Read-Resume (Join-Path $projet 'README.md')
     $urlScript = "$urlSite/$projet/$($script.Name)"
+    # Section propre au projet, facultative : <projet>/page-extra.html (fragment HTML, versionne avec le projet).
+    $fichierExtra = Join-Path $projet 'page-extra.html'
+    $extra = if (Test-Path $fichierExtra) { Get-Content $fichierExtra -Raw -Encoding UTF8 } else { '' }
 
     $commande = @"
 New-Item -ItemType Directory C:\Depannage -Force | Set-Location
@@ -117,6 +120,7 @@ Set-ExecutionPolicy -Scope Process Bypass
 <p class="doux">La troisième ligne vérifie que le fichier téléchargé est exactement celui de la version $(ConvertTo-HtmlSur $version). Le meme fichier et son empreinte sont aussi sur la <a href="$urlDepot/releases/tag/$tag">page de la version</a>.</p>
 <h2>Empreinte SHA-256</h2>
 <p class="empreinte"><code>$sha</code></p>
+$extra
 "@
     Write-Page (Join-Path $dossier.FullName 'index.html') $info.Titre $corps
     Remove-Item (Join-Path $dossier.FullName 'TAG')

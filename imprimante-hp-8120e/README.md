@@ -20,6 +20,19 @@ Set-ExecutionPolicy -Scope Process Bypass
 
 Les versions précédentes sont dans les [Releases](https://github.com/rsauget/depannage/releases).
 
+## Faire intervenir quelqu'un à distance (facultatif)
+
+Pour qu'une personne prenne la main à distance, y compris sur PowerShell en administrateur, utilise **AnyDesk sans installation** :
+
+1. Télécharge [AnyDesk.exe](https://download.anydesk.com/AnyDesk.exe) depuis le site officiel (ou passe par la [page de téléchargement](https://anydesk.com/fr/downloads/windows)).
+2. Lance-le sans l'installer, puis communique le numéro affiché à la personne qui t'aide.
+3. Quand sa demande de connexion arrive, vérifie que c'est bien elle, puis clique sur le grand bouton **« Accepter »** précédé de l'icône bouclier de Windows. La session aura les droits administrateur. Valide la fenêtre de Windows qui suit.
+4. À la fin, ferme AnyDesk : rien ne reste installé.
+
+N'accepte une connexion que de quelqu'un que tu connais et que tu as contacté toi-même : AnyDesk est très utilisé par les escrocs au faux support technique. La version gratuite est réservée à l'usage privé.
+
+Pourquoi pas Chrome Remote Desktop ou TeamViewer : par défaut, le premier ne laisse pas la personne qui aide piloter les fenêtres administrateur, et le module sans installation du second ne démarre pas avec les droits administrateur.
+
 ## Utiliser
 
 Ordre conseillé, en s'arrêtant dès que l'impression refonctionne :
